@@ -198,7 +198,7 @@ export function publicOpenapiDocument(origin: string, version: string): Record<s
               }),
             ),
             400: err("invalid_request（field: tag・filter.v.price.gte・filter.v.price.lte・filter.v.option・filter.p.vendor・sale・filter.v.sale・filter.p.m.custom・sort・updated_since・limit・offset・q・cursor）"),
-            409: err("migration_required（タグ 2 つ以上・価格の絞り込みは 0150 から、選択肢は 0153 から、セール中（sale）は 0184 から、独自項目は 0187 から）"),
+            409: err("migration_required（タグ 2 つ以上・価格の絞り込みは 0150 から、選択肢は 0153 から、セール中（sale）は 0184 から）"),
             ...common,
           },
         },

@@ -133,11 +133,13 @@ as $$
   select r.shop_id, 'brand', r.brand from r where r.brand is not null
   union all
   -- 絞り込みに使う独自項目（0187）: 「鍵:値」（鍵は英小文字・数字・_ なので最初の : で分けられる）。文字の値だけ
-  select r.shop_id, 'attr', a0.key || ':' || (a0.value #>> '{}')
-    from r join shops s on s.id = r.shop_id,
-         lateral jsonb_each(r.attrs) a0
-   where jsonb_typeof(a0.value) = 'string' and (a0.value #>> '{}') <> '' and char_length(a0.value #>> '{}') <= 100
-     and a0.key = any(banto_attr_filter_keys(s.settings));
+  -- 鍵はショップごとに 1 回だけ求め（行 × 項目ごとに定義をなめない）、鍵から値を引く（自由な文字の項目は見ない）。鍵の無いショップは何もしない
+  select r.shop_id, 'attr', fk.key || ':' || (r.attrs->>fk.key)
+    from r
+    join (select s.id, banto_attr_filter_keys(s.settings) as keys from shops s where s.id in (select distinct shop_id from r)) k on k.id = r.shop_id,
+         lateral unnest(k.keys) fk(key)
+   where cardinality(k.keys) > 0
+     and jsonb_typeof(r.attrs->fk.key) = 'string' and (r.attrs->>fk.key) <> '' and char_length(r.attrs->>fk.key) <= 100;
 $$;
 revoke execute on function banto_product_facet_keys(jsonb) from public, anon, authenticated;
 
@@ -180,6 +182,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare v_keys text[] := banto_attr_filter_keys((select settings from shops where id = p_shop_id));
 begin
   delete from product_facets where shop_id = p_shop_id and (p_kind is null or kind = p_kind);
   if p_kind is null or p_kind = 'tag' then
@@ -205,13 +208,11 @@ begin
   end if;
   if p_kind is null or p_kind = 'attr' then
     insert into product_facets (shop_id, kind, key, count)
-    select p_shop_id, 'attr', a.key || ':' || (a.value #>> '{}'), count(*)
-      from products p
-      join shops s on s.id = p.shop_id,
-      lateral jsonb_each(p.attributes) a
-     where p.shop_id = p_shop_id and p.published and (p.audience_id is null or p.audience_mode = 'buy')
-       and jsonb_typeof(a.value) = 'string' and (a.value #>> '{}') <> '' and char_length(a.value #>> '{}') <= 100
-       and a.key = any(banto_attr_filter_keys(s.settings))
+    select p_shop_id, 'attr', fk.key || ':' || (p.attributes->>fk.key), count(*)
+      from unnest(v_keys) fk(key)
+      join products p on p.shop_id = p_shop_id and p.published and (p.audience_id is null or p.audience_mode = 'buy')
+                     and jsonb_typeof(p.attributes->fk.key) = 'string'
+     where (p.attributes->>fk.key) <> '' and char_length(p.attributes->>fk.key) <= 100
      group by 1, 2, 3;
   end if;
   if p_kind is null or p_kind = 'brand' then
@@ -311,9 +312,11 @@ begin
   if p_attrs is not null and p_attrs <> '{}'::jsonb then
     if jsonb_typeof(p_attrs) <> 'object' then raise exception 'invalid_attr_filter' using errcode = '22023'; end if;
     v_attr_keys := banto_attr_filter_keys(v_settings);
+    -- 絞り込みに使えない鍵は黙って外す（定義の印を外した直後、Worker の覚えたショップ行が古いあいだに 500 にしない。SQL は使える鍵だけで組む）
+    p_attrs := coalesce((select jsonb_object_agg(f.key, f.value) from jsonb_each(p_attrs) f where f.key = any(v_attr_keys)), '{}'::jsonb);
     if (select count(*) from jsonb_object_keys(p_attrs)) > 3 then raise exception 'invalid_attr_filter' using errcode = '22023'; end if;
     if exists (select 1 from jsonb_each(p_attrs) f
-                where not (f.key = any(v_attr_keys)) or jsonb_typeof(f.value) <> 'array'
+                where jsonb_typeof(f.value) <> 'array'
                    or jsonb_array_length(f.value) = 0 or jsonb_array_length(f.value) > 10
                    or exists (select 1 from jsonb_array_elements(f.value) v where jsonb_typeof(v) <> 'string' or char_length(v #>> '{}') > 100)) then
       raise exception 'invalid_attr_filter' using errcode = '22023';
