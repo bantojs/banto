@@ -126,6 +126,12 @@ const INTERNAL_SUFFIXES = ["localhost", "local", "internal", "home.arpa", "lan",
  *   name    ドメイン名（引いた先は接続の直前に確かめる）
  *   blocked 社内のアドレス・社内でしか引けない名前・ドットの無い名前（検索ドメインで社内の名前に化ける）
  */
+/**
+ * サーバーから外へ取りに行く・送るときに許すポート（画像の取り込み・hooks の配信・マニフェスト・行動の中継）。
+ * 既定（空）と 80 / 443 / 8080 / 8443 だけ。公開のホストの、ウェブ以外の口（SSH・メール・DB など）を叩かせない
+ */
+export const WEB_PORTS: ReadonlySet<string> = new Set(["", "80", "443", "8080", "8443"]);
+
 export function classifyHost(hostname: string): "public" | "name" | "blocked" {
   const h = hostname.toLowerCase().replace(/\.$/, "");
   if (h.startsWith("[") && h.endsWith("]")) {

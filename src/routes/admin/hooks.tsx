@@ -229,6 +229,7 @@ hooks.get("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
                     <a href={`/admin/shops/${shop.id}/hooks/${e.id}`}>{e.name}</a>
                   </span>
                   {!e.enabled ? <span class="badge ng">{t("hooks.disabled")}</span> : null}
+                  {blockedHookTarget(e.url) ? <span class="badge ng">{t("hooks.blocked_target")}</span> : null}
                 </td>
                 <td>
                   <code>{e.url}</code>
