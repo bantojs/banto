@@ -670,7 +670,7 @@ export const defaultTheme: Theme = {
     );
   },
 
-  ShopHome({ ctx, products, tag, tags, filter, priceRange, optionFacets, vendors, categories, category, pagination, notice, layout, q, top, path, sort }) {
+  ShopHome({ ctx, products, tag, tags, filter, priceRange, optionFacets, vendors, saleCount, categories, category, pagination, notice, layout, q, top, path, sort }) {
     const intro = themeSetting(ctx, "description");
     const home = ctx.shopPath || "/";
     const chosen = filter?.tags.length ? filter.tags : tag ? [tag] : [];
@@ -685,7 +685,7 @@ export const defaultTheme: Theme = {
     const title = heading ? `${heading} · ${t("store.products")}` : t("store.products");
     // 商品一覧のひな形（0103）: 部品を HTML にして渡し、並びはひな形が決める（SEO は同じ）
     if (layout) {
-      const parts = listParts({ ctx, products, tag, tags, ...(filter ? { filter } : {}), ...(priceRange ? { priceRange } : {}), ...(optionFacets ? { optionFacets } : {}), ...(vendors ? { vendors } : {}), categories, category, pagination, notice, ...(q ? { q } : {}), ...(sort ? { sort } : {}) });
+      const parts = listParts({ ctx, products, tag, tags, ...(filter ? { filter } : {}), ...(priceRange ? { priceRange } : {}), ...(optionFacets ? { optionFacets } : {}), ...(vendors ? { vendors } : {}), ...(saleCount !== undefined ? { saleCount } : {}), categories, category, pagination, notice, ...(q ? { q } : {}), ...(sort ? { sort } : {}) });
       const html: Record<string, string> = {};
       for (const [k, node] of Object.entries(parts)) html[k] = node === null ? "" : String(node);
       return (
@@ -723,7 +723,7 @@ export const defaultTheme: Theme = {
         ) : null}
         {!top && heading ? <h1>{heading}</h1> : null}
         {category ? <CategoryIntro ctx={ctx} category={category} /> : null}
-        <ListFilters ctx={ctx} tags={tags} chosen={chosen} filter={filter} priceRange={priceRange} optionFacets={optionFacets} vendors={vendors} category={category} q={q} sort={sort} />
+        <ListFilters ctx={ctx} tags={tags} chosen={chosen} filter={filter} priceRange={priceRange} optionFacets={optionFacets} vendors={vendors} saleCount={saleCount} category={category} q={q} sort={sort} />
         {products.length > 1 || pagination?.next || pagination?.first ? <SortLinks ctx={ctx} category={category} chosen={chosen} filter={filter} q={q} sort={sort} /> : null}
         {notice ? <p class="notice">{notice}</p> : products.length === 0 ? <p>{t("store.no_products")}</p> : null}
         <ProductGrid ctx={ctx} products={products} pagination={pagination} />
@@ -2420,9 +2420,9 @@ function SortLinks({ ctx, category, chosen, filter, q, sort }: { ctx: ThemeConte
  * 一覧の絞り込み（タグの札と価格の欄、0150）。タグの札は押すとそのタグだけ、選んでいる札を押すと外す（ほかに選んだタグ・価格・検索の語・並べ方はそのまま）。
  * 価格の欄は GET のフォーム（?filter.v.price.gte= / lte=、src/storefront/list-filter.ts）で、価格の上限が分かるとき（0150 の後）だけ
  */
-function ListFilters({ ctx, tags, chosen, filter, priceRange, optionFacets, vendors, category, q, sort }: { ctx: ThemeContext; tags?: { tag: string; count: number }[] | undefined; chosen: string[]; filter?: ListFilterProp; priceRange?: ShopHomeProps["priceRange"]; optionFacets?: ShopHomeProps["optionFacets"]; vendors?: ShopHomeProps["vendors"]; category?: { slug: string } | undefined; q?: string | undefined; sort?: ProductSort | undefined }) {
-  const url = (o: { tags: string[]; price: boolean; options?: Record<string, string[]>; vendor?: string | null }) =>
-    listUrl(ctx.shopPath, { category: category?.slug, tags: o.tags, ...(o.price ? { priceMin: filter?.priceMin, priceMax: filter?.priceMax } : {}), options: o.options ?? filter?.options, vendor: o.vendor === undefined ? filter?.vendor : o.vendor, q, sort });
+function ListFilters({ ctx, tags, chosen, filter, priceRange, optionFacets, vendors, saleCount, category, q, sort }: { ctx: ThemeContext; tags?: { tag: string; count: number }[] | undefined; chosen: string[]; filter?: ListFilterProp; priceRange?: ShopHomeProps["priceRange"]; optionFacets?: ShopHomeProps["optionFacets"]; vendors?: ShopHomeProps["vendors"]; saleCount?: number | undefined; category?: { slug: string } | undefined; q?: string | undefined; sort?: ProductSort | undefined }) {
+  const url = (o: { tags: string[]; price: boolean; options?: Record<string, string[]>; vendor?: string | null; sale?: boolean }) =>
+    listUrl(ctx.shopPath, { category: category?.slug, tags: o.tags, ...(o.price ? { priceMin: filter?.priceMin, priceMax: filter?.priceMax } : {}), options: o.options ?? filter?.options, vendor: o.vendor === undefined ? filter?.vendor : o.vendor, sale: o.sale ?? filter?.sale, q, sort });
   // ブランドの札（0162）: 押すとそのブランドだけ（1 つ）、選んでいる札を押すと外す
   const vendorList = filter?.vendor && !(vendors ?? []).some((v) => v.brand === filter.vendor) ? [...(vendors ?? []), { brand: filter.vendor, count: 0 }] : (vendors ?? []);
   // 選択肢の札: 押すと足す、選んでいる札を押すと外す（同じ鍵はどれか、0153）
@@ -2451,6 +2451,13 @@ function ListFilters({ ctx, tags, chosen, filter, priceRange, optionFacets, vend
               </a>
             );
           })}
+        </p>
+      ) : null}
+      {saleCount !== undefined ? (
+        <p class="tags sale-filter">
+          <a href={url({ tags: chosen, price: true, sale: !filter?.sale })} class={filter?.sale ? "active" : ""} aria-pressed={filter?.sale ? "true" : "false"}>
+            {t("store.sale_filter_label")} <span class="muted">({saleCount})</span>
+          </a>
         </p>
       ) : null}
       {(optionFacets ?? []).map((g) => (
@@ -2486,6 +2493,7 @@ function ListFilters({ ctx, tags, chosen, filter, priceRange, optionFacets, vend
           ))}
           {Object.entries(filter?.options ?? {}).flatMap(([k, vals]) => vals.map((v) => <input type="hidden" name={`filter.v.option.${k}`} value={v} />))}
           {filter?.vendor ? <input type="hidden" name="filter.p.vendor" value={filter.vendor} /> : null}
+          {filter?.sale ? <input type="hidden" name="filter.v.sale" value="1" /> : null}
           {q ? <input type="hidden" name="q" value={q} /> : null}
           {sort ? <input type="hidden" name="sort" value={sort} /> : null}
           <span class="muted">{t("store.price_filter_label")}:</span>{" "}
@@ -2511,7 +2519,7 @@ function ListFilters({ ctx, tags, chosen, filter, priceRange, optionFacets, vend
   );
 }
 
-export function listParts({ ctx, products, tag, tags, filter, priceRange, optionFacets, vendors, categories, category, pagination, notice, q: query, sort }: Omit<ShopHomeProps, "layout">) {
+export function listParts({ ctx, products, tag, tags, filter, priceRange, optionFacets, vendors, saleCount, categories, category, pagination, notice, q: query, sort }: Omit<ShopHomeProps, "layout">) {
   const home = ctx.shopPath || "/";
   const chosen = filter?.tags.length ? filter.tags : tag ? [tag] : [];
   const find = (nodes: CategoryNode[], slug: string): CategoryNode | null => {
@@ -2542,7 +2550,7 @@ export function listParts({ ctx, products, tag, tags, filter, priceRange, option
         <ProductGrid ctx={ctx} products={products} pagination={pagination} />
       </>
     ),
-    filters: (tags && tags.length > 0) || (priceRange && priceRange.max) || (optionFacets && optionFacets.length > 0) || (vendors && vendors.length > 0) || filter?.vendor ? <ListFilters ctx={ctx} tags={tags} chosen={chosen} filter={filter} priceRange={priceRange} optionFacets={optionFacets} vendors={vendors} category={category} q={query} sort={sort} /> : null,
+    filters: (tags && tags.length > 0) || (priceRange && priceRange.max) || (optionFacets && optionFacets.length > 0) || (vendors && vendors.length > 0) || filter?.vendor || saleCount !== undefined ? <ListFilters ctx={ctx} tags={tags} chosen={chosen} filter={filter} priceRange={priceRange} optionFacets={optionFacets} vendors={vendors} saleCount={saleCount} category={category} q={query} sort={sort} /> : null,
     sort: products.length > 1 || pagination?.next || pagination?.first ? <SortLinks ctx={ctx} category={category} chosen={chosen} filter={filter} q={query} sort={sort} /> : null,
     subcategories:
       children.length > 0 ? (

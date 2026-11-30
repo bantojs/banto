@@ -4,6 +4,7 @@
  *
  *   ::: products category=tops tag="冬物" limit=8 layout=grid sort=new
  *   ::: products slugs=tee,coat,knit layout=grid        （選んだ商品を書いた順に。0112、絞り込み・並べ方・数は持たない）
+ *   ::: products sale=1 category=tops limit=8           （セール中の商品だけ。0184、カテゴリー・タグ・並べ方と組み合わせる）
  *   ::: button [詳しく見る](/products/coat)
  *
  * - 商品を並べる: **選ぶのは Banto**（公開中の商品だけ、一覧と同じ product_public_list・キャッシュ）、**描くのはテーマ**
@@ -30,6 +31,8 @@ export interface ProductBlock {
   category: string | null;
   /** このタグを持つ商品だけ。null なら絞らない */
   tag: string | null;
+  /** セール中（通常価格のある SKU を 1 つでも持つ）の商品だけ（sale=1、0184）。似た商品・選んだ商品では使わない */
+  sale?: boolean;
   limit: number;
   layout: ProductsLayout;
   sort: ProductSort;
@@ -90,6 +93,9 @@ export function parseProductsLine(line: string): ProductBlock | null {
   if (category !== null && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(category)) return null;
   const tag = related ? null : a.get("tag")?.trim() || null;
   if (tag !== null && tag.length > 50) return null;
+  const saleRaw = a.get("sale");
+  if (saleRaw !== undefined && saleRaw !== "1") return null;
+  const sale = !related && saleRaw === "1";
   const limitRaw = a.get("limit");
   const limit = limitRaw === undefined ? PRODUCT_BLOCK_LIMIT_DEFAULT : Number(limitRaw);
   if (!Number.isInteger(limit) || limit < 1 || limit > PRODUCT_BLOCK_LIMIT_MAX) return null;
@@ -97,7 +103,7 @@ export function parseProductsLine(line: string): ProductBlock | null {
   if (layout !== "grid" && layout !== "scroll") return null;
   const sort = (a.get("sort") ?? "new") as ProductSort;
   if (!PRODUCT_SORTS.includes(sort)) return null;
-  return { ...(related ? { related: true } : {}), category, tag, limit, layout, sort, style: styleOf(a.get("style")) };
+  return { ...(related ? { related: true } : {}), category, tag, ...(sale ? { sale: true } : {}), limit, layout, sort, style: styleOf(a.get("style")) };
 }
 
 /** ブロック → 1 行（見たままの編集が書き戻す形と同じ） */
@@ -116,6 +122,7 @@ export function productsLine(b: ProductBlock): string {
   if (b.related) parts.push(`related=${PRODUCT_TAG}`);
   if (b.category) parts.push(`category=${b.category}`);
   if (b.tag) parts.push(/^[^\s"]+$/.test(b.tag) ? `tag=${b.tag}` : `tag="${b.tag.replace(/"/g, "")}"`);
+  if (b.sale && !b.related) parts.push("sale=1");
   parts.push(`limit=${b.limit}`, `layout=${b.layout}`, `sort=${b.sort}`);
   if (b.style) parts.push(`style=${b.style}`);
   return parts.join(" ");

@@ -1010,7 +1010,7 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
       if(adlg.returnValue!=="ok"){ if(blk){ caretIn(blk); select(blk); } return; }
       var n=parseInt(f.elements.limit.value,10);
       var pb=pickedBlogs(f);
-      var d={blog:ABLOG.test(pb)?pb:"",tag:String(f.elements.tag.value||"").replace(/["\n\r]/g,"").trim().slice(0,50),limit:(n>=1&&n<=12)?n:3,layout:f.elements.layout.value==="list"?"list":"grid",sort:f.elements.fsort&&/^[a-z][a-z0-9_]{0,39}$/.test(String(f.elements.fsort.value||"").trim())?"field:"+String(f.elements.fsort.value).trim():(f.elements.sort&&ASORT[f.elements.sort.value]?f.elements.sort.value:""),from:f.elements.from&&f.elements.from.checked?"today":"",until:f.elements.funtil&&/^[a-z][a-z0-9_]{0,39}$/.test(String(f.elements.funtil.value||"").trim())?"field:"+String(f.elements.funtil.value).trim():"",field:f.elements.field&&/^[a-z][a-z0-9_]{0,39}=[^"\n\r]{1,100}$/.test(String(f.elements.field.value||"").trim())?String(f.elements.field.value).trim():"",style:styleVal(f.elements.style)};
+      var d={blog:ABLOG.test(pb)?pb:"",tag:String(f.elements.tag.value||"").replace(/["\n\r]/g,"").trim().slice(0,50),sale:!!(f.elements.sale&&f.elements.sale.checked),limit:(n>=1&&n<=12)?n:3,layout:f.elements.layout.value==="list"?"list":"grid",sort:f.elements.fsort&&/^[a-z][a-z0-9_]{0,39}$/.test(String(f.elements.fsort.value||"").trim())?"field:"+String(f.elements.fsort.value).trim():(f.elements.sort&&ASORT[f.elements.sort.value]?f.elements.sort.value:""),from:f.elements.from&&f.elements.from.checked?"today":"",until:f.elements.funtil&&/^[a-z][a-z0-9_]{0,39}$/.test(String(f.elements.funtil.value||"").trim())?"field:"+String(f.elements.funtil.value).trim():"",field:f.elements.field&&/^[a-z][a-z0-9_]{0,39}=[^"\n\r]{1,100}$/.test(String(f.elements.field.value||"").trim())?String(f.elements.field.value).trim():"",style:styleVal(f.elements.style)};
       if(!d.blog) return;
       // ブログをまたぐときは手で並べた順を使えない（新しい順にする）
       if((d.blog==="*"||d.blog.indexOf(",")>=0)&&d.sort==="manual") d.sort="";
@@ -1032,15 +1032,16 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     if(d.related) return T("products")+" \u2014 "+T("products-related")+"\u30fb"+d.limit+" "+T("products-items")+"\u30fb"+opt("layout",d.layout);
     var parts=[d.category?opt("category",d.category):T("products-all")];
     if(d.tag) parts.push("#"+d.tag);
+    if(d.sale) parts.push(T("products-sale"));
     parts.push(d.limit+" "+T("products-items"),opt("layout",d.layout),opt("sort",d.sort));
     return T("products")+" \u2014 "+parts.join("\u30fb");
   }
   function slugsOf(v){ var seen={}; return String(v||"").split(",").map(function(x){ return x.trim().toLowerCase(); }).filter(function(x){ if(!/^[a-z0-9][a-z0-9-]{0,62}$/.test(x)||seen[x]) return false; seen[x]=1; return true; }).slice(0,24).join(","); }
-  function dataOf(box){ return {from:box.getAttribute("data-from")||"",related:box.getAttribute("data-related")==="1",slugs:slugsOf(box.getAttribute("data-slugs")),category:box.getAttribute("data-category")||"",tag:box.getAttribute("data-tag")||"",limit:parseInt(box.getAttribute("data-limit")||"8",10)||8,layout:box.getAttribute("data-layout")==="scroll"?"scroll":"grid",sort:SORTS[box.getAttribute("data-sort")]?box.getAttribute("data-sort"):"new",style:box.getAttribute("data-style")||""}; }
+  function dataOf(box){ return {from:box.getAttribute("data-from")||"",related:box.getAttribute("data-related")==="1",slugs:slugsOf(box.getAttribute("data-slugs")),category:box.getAttribute("data-category")||"",tag:box.getAttribute("data-tag")||"",sale:box.getAttribute("data-sale")==="1",limit:parseInt(box.getAttribute("data-limit")||"8",10)||8,layout:box.getAttribute("data-layout")==="scroll"?"scroll":"grid",sort:SORTS[box.getAttribute("data-sort")]?box.getAttribute("data-sort"):"new",style:box.getAttribute("data-style")||""}; }
   function fetchPreview(d){
     // 似た商品・記事の項目の商品は、どのページかで決まるので見本は出さない
     if(!PREVIEW||!window.fetch||d.related||d.from) return Promise.resolve(null);
-    var q="?slugs="+encodeURIComponent(d.slugs||"")+"&category="+encodeURIComponent(d.category)+"&tag="+encodeURIComponent(d.tag)+"&limit="+d.limit+"&sort="+d.sort;
+    var q="?slugs="+encodeURIComponent(d.slugs||"")+"&category="+encodeURIComponent(d.category)+"&tag="+encodeURIComponent(d.tag)+(d.sale?"&sale=1":"")+"&limit="+d.limit+"&sort="+d.sort;
     return fetch(PREVIEW+q,{credentials:"same-origin",headers:{Accept:"application/json"}}).then(function(r){ return r.ok?r.json():null; }).catch(function(){ return null; });
   }
   // 見本を描く（名前と画像。画像はサーバーが返した置き場の URL だけ）
@@ -1064,6 +1065,7 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     if(d.slugs) box.setAttribute("data-slugs",d.slugs); else box.removeAttribute("data-slugs");
     if(d.related&&!d.slugs) box.setAttribute("data-related","1"); else box.removeAttribute("data-related");
     if(d.from) box.setAttribute("data-from",d.from); else box.removeAttribute("data-from");
+    if(d.sale&&!d.related&&!d.slugs&&!d.from) box.setAttribute("data-sale","1"); else box.removeAttribute("data-sale");
     box.setAttribute("data-category",d.category); box.setAttribute("data-tag",d.tag); box.setAttribute("data-limit",String(d.limit)); box.setAttribute("data-layout",d.layout); box.setAttribute("data-sort",d.sort);
     box.textContent=""; var head=el("div",""); head.textContent=productsText(d); box.appendChild(head);
     if(sel===box) box.classList.add("is-sel");
@@ -1086,6 +1088,7 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     fillStyle(f.elements.style,"products",g("style",""));
     if(f.elements.slugs) f.elements.slugs.value=g("slugs","");
     if(f.elements.related) f.elements.related.checked=g("related","")==="1";
+    if(f.elements.sale) f.elements.sale.checked=g("sale","")==="1";
     if(f.elements.from) f.elements.from.value=g("from","");
     f.elements.category.value=g("category",""); tag.value=tv; f.elements.limit.value=g("limit","8"); f.elements.layout.value=g("layout","grid"); f.elements.sort.value=g("sort","new");
     dlg.returnValue=""; dlgPreview();

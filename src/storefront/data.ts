@@ -4,7 +4,7 @@
  */
 import { publicShipping } from "../commerce/shipping";
 import { searchQueryForDb } from "./search-words";
-import { LIST_FILTERS_MIGRATION, LIST_OPTIONS_MIGRATION } from "./list-filter";
+import { LIST_FILTERS_MIGRATION, LIST_OPTIONS_MIGRATION, LIST_SALE_MIGRATION } from "./list-filter";
 import type { CareView } from "../care-labels/care";
 import type { CacheAdapter } from "../adapters/types";
 import type { DbClient } from "../db/client";
@@ -336,6 +336,8 @@ export class StorefrontData {
     // 選択肢は 0153 から（0150 の上に足した引数）。0153 があれば 0150 もある
     const optionsOk = wantsOptions && (await this.migratedTo(LIST_OPTIONS_MIGRATION));
     const filters = wants && (optionsOk || (await this.migratedTo(LIST_FILTERS_MIGRATION)));
+    // セール中は 0184 から（当たる前は絞らずに描き、公開 API は 409）。0184 の引数は 0153 の上に足した
+    const saleOk = Boolean(query.sale) && (await this.migratedTo(LIST_SALE_MIGRATION));
     const args = {
       p_shop_id: shop.id,
       p_sort: sort,
@@ -345,6 +347,7 @@ export class StorefrontData {
       p_tag: filters ? null : (tags[0] ?? null),
       ...(filters ? { p_tags: tags, p_price_min: query.priceMin ?? null, p_price_max: query.priceMax ?? null } : {}),
       ...(optionsOk ? { p_options: query.options } : {}),
+      ...(saleOk ? { p_sale: true } : {}),
       // 無いカテゴリーなら 0 件（全件を返さない）
       p_category_ids: query.category ? (cat ? [...descendantIds(categories, cat.id)] : []) : null,
       p_brand: query.brand ?? null,
@@ -357,7 +360,8 @@ export class StorefrontData {
     // 会員は会員限定の商品を含むのでキャッシュしない（会員の読み取りの経路は 0098 から）
     const reader = this.reader;
     // 絞り込み（タグ 2 つ以上・価格）を求めた一覧はキャッシュしない（0150 の前は最初のタグだけの一覧と同じ引数になり、filtersIgnored の有無が混ざるため）
-    const cacheable = !reader && !cursor && offset === 0 && !args.p_q && !args.p_updated_since && !wants;
+    // セール中だけの一覧（メニューから開かれる）は、0184 が当たっていればキャッシュする（当たる前は絞らない一覧と同じ引数になるので外す）
+    const cacheable = !reader && !cursor && offset === 0 && !args.p_q && !args.p_updated_since && !wants && (!query.sale || saleOk);
     const key = `plist:${JSON.stringify(args)}`;
     const hit = cacheable ? await this.cache.get<ProductListPage>(key) : null;
     if (hit) return hit;
@@ -375,6 +379,7 @@ export class StorefrontData {
       nextCursor: r.next ? encodeCursor({ s: sort, k: r.next.k, id: r.next.id }) : null,
       ...(wants && !filters ? { filtersIgnored: true } : {}),
       ...(wantsOptions && !optionsOk ? { optionsIgnored: true } : {}),
+      ...(query.sale && !saleOk ? { saleIgnored: true } : {}),
     };
     if (cacheable) await this.cache.set(key, out, this.ttl);
     return out;
@@ -863,6 +868,8 @@ export interface ProductQuery {
   category?: string;
   /** このブランドの商品だけ（完全一致） */
   brand?: string;
+  /** セール中（通常価格のある SKU を 1 つでも持つ）の商品だけ（0184） */
+  sale?: boolean;
   /** 名前・説明・タグの部分一致（大文字小文字を区別しない） */
   q?: string;
   /** この時刻より後に更新された商品だけ（連携側のキャッシュ更新用） */
@@ -903,6 +910,8 @@ export interface ProductListPage {
   filtersIgnored?: boolean;
   /** 0153 が当たる前で、選択肢の絞り込みを使えなかった */
   optionsIgnored?: boolean;
+  /** セール中を求めたが 0184 の前で絞らなかった */
+  saleIgnored?: boolean;
 }
 
 export interface ProductFacets {
@@ -915,6 +924,8 @@ export interface ProductFacets {
   options?: { key: string; value: string; count: number }[];
   /** ブランドごとの公開の商品の数（多い順に 100 まで。0162 から。無ければ 0162 の前） */
   brands?: { brand: string; count: number }[];
+  /** セール中の公開の商品の数（0184 から。無ければ 0184 の前） */
+  sale?: number;
 }
 
 /** ゲストの商品ページを 1 回で読む関数（product_public_page） */

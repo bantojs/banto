@@ -4,6 +4,7 @@
  *   - 価格の上下限: ?filter.v.price.gte= / ?filter.v.price.lte=（円。Shopify のテーマの絞り込みのフォームと同じ名前）
  *   - SKU の選択肢（段 2、0153）: ?filter.v.option.<key>=<値>（くり返すと同じ鍵はどれか、鍵どうしはすべて。在庫のある SKU の選択肢だけ）
  *   - ブランド: ?filter.p.vendor=<ブランド>（Shopify の名前。1 つだけ、くり返しは最初の値。ちょうど同じ名前。件数は 0162、メンテナの決定 2026-11-21）
+ *   - セール中: ?filter.v.sale=1（通常価格のある SKU を 1 つでも持つ商品。0183 の送料無料の「セール商品」と同じ定義。0184、メンテナの決定 2026-11-30）
  * 価格は一覧の価格（いちばん安い SKU の価格、products.list_price_jpy）で比べる。判定は DB（banto_product_list）。
  * お店の画面・公開 API・テーマはここの読み取りと URL の組み立てだけを使う
  */
@@ -20,6 +21,9 @@ export const OPTION_PARAM_PREFIX = "filter.v.option.";
 export const LIST_OPTIONS_MIGRATION = "0153_product_option_stock";
 /** ブランドの絞り込みの URL の名前（Shopify の vendor の絞り込みと同じ） */
 export const VENDOR_PARAM = "filter.p.vendor";
+/** セール中の絞り込みの URL の名前（0184。Shopify に同じものは無いので、SKU（variant）の条件として filter.v.*） */
+export const SALE_PARAM = "filter.v.sale";
+export const LIST_SALE_MIGRATION = "0184_product_sale_filter";
 /** ブランドの長さの上限（products.brand と同じ） */
 const VENDOR_CHARS_MAX = 100;
 const OPTION_KEY = /^[a-z][a-z0-9_]{0,31}$/;
@@ -36,6 +40,8 @@ export interface ListFilter {
   options?: Record<string, string[]>;
   /** ブランド（ちょうど同じ名前の商品だけ） */
   vendor?: string;
+  /** セール中の商品だけ（0184） */
+  sale?: boolean;
 }
 
 /** URL の tag の値（くり返し） → 選んだタグ。前後の空白を除き、文字で 50 まで、空と重なりを除いて 5 つまで（6 つ目からは捨てる） */
@@ -104,13 +110,19 @@ export function vendorParamOf(values: readonly string[] | undefined): string | u
   return undefined;
 }
 
+/** URL の filter.v.sale（くり返し）→ セール中だけか。1・true・on（チェックボックスの既定の値）のどれかがあれば true */
+export function saleParamOf(values: readonly string[] | undefined): boolean {
+  return (values ?? []).some((v) => ["1", "true", "on"].includes(v.trim().toLowerCase()));
+}
+
 /** URL のクエリ（名前 → 値の並び） → 選んでいる絞り込み */
 export function listFilterOf(query: Record<string, string[]>): ListFilter {
   const priceMin = priceParamOf(query[PRICE_GTE_PARAM]?.[0]);
   const priceMax = priceParamOf(query[PRICE_LTE_PARAM]?.[0]);
   const options = listOptionsOf(query);
   const vendor = vendorParamOf(query[VENDOR_PARAM]);
-  return { tags: listTagsOf(query["tag"] ?? []), ...(priceMin !== undefined ? { priceMin } : {}), ...(priceMax !== undefined ? { priceMax } : {}), ...(options ? { options } : {}), ...(vendor ? { vendor } : {}) };
+  const sale = saleParamOf(query[SALE_PARAM]);
+  return { tags: listTagsOf(query["tag"] ?? []), ...(priceMin !== undefined ? { priceMin } : {}), ...(priceMax !== undefined ? { priceMax } : {}), ...(options ? { options } : {}), ...(vendor ? { vendor } : {}), ...(sale ? { sale } : {}) };
 }
 
 /** 価格で絞っているか */
@@ -123,7 +135,10 @@ export function needsListFilters(f: ListFilter | null | undefined): boolean {
   return (f?.tags.length ?? 0) > 1 || priceFiltered(f);
 }
 
-/** 検索エンジンに載せない一覧か（タグ 2 つ以上・価格・選択肢・ブランド。組み合わせの数だけ同じような一覧を作らない） */
+/**
+ * 検索エンジンに載せない一覧か（タグ 2 つ以上・価格・選択肢・ブランド。組み合わせの数だけ同じような一覧を作らない）。
+ * セール中だけ（とカテゴリー）は載せる（セール商品の一覧として開かれるページ）。タグと組み合わせたものは載せない
+ */
 export function filterNoindex(f: ListFilter | null | undefined): boolean {
-  return needsListFilters(f) || Boolean(f?.options) || Boolean(f?.vendor);
+  return needsListFilters(f) || Boolean(f?.options) || Boolean(f?.vendor) || Boolean(f?.sale && f.tags.length > 0);
 }
