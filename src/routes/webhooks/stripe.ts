@@ -91,7 +91,17 @@ stripeWebhook.post("/", async (c: Ctx) => {
       // 運営者が決済の途中で接続先を変えた・外したときに起きる。確定はしない（別の接続済みアカウントの支払いで、このショップの予約を
       // 注文にさせない）。支払い済みなら、その支払いを支払われたアカウントで返金する（支払い済み・注文なし・返金なしにしない）。
       // 返金は支払われたアカウントのお金を戻すだけなので、どのアカウントからでも害は無い。返金できなければ 500 で Stripe に再送させる
-      const paid = CONFIRM_EVENTS.has(event.type) && session.payment_status === "paid";
+      let paid = CONFIRM_EVENTS.has(event.type) && session.payment_status === "paid";
+      if (paid) {
+        // この支払いですでに確定した予約（接続先を変える前に確定し、記録の前に落ちた再送）なら返金しない（注文が残っているのに返金しない）
+        const done = await db.reservationPayment(reservationId, shopId);
+        const refs = [session.payment_intent, session.id].filter((x): x is string => typeof x === "string");
+        if (done.paymentRef !== null && refs.includes(done.paymentRef)) {
+          console.error(`[banto] stripe webhook ${event.id}: reservation ${reservationId} is already confirmed by this payment (account ${event.account}); recorded without refund`);
+          await db.recordWebhookEvent("stripe", event.id);
+          return c.json({ received: true, ignored: "wrong_account", confirmed: true });
+        }
+      }
       console.error(`[banto] stripe webhook ${event.id}: event from account ${event.account} but shop ${shopId} is connected to ${expected ?? "none"}; not confirmed${paid ? ", refunding the payment" : ""}`);
       if (paid) {
         const secretKey = cfg.get("STRIPE_SECRET_KEY");

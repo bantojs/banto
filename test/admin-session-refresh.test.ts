@@ -86,3 +86,16 @@ describe("管理画面のセッションの refresh", () => {
     expect(b.cookies.has("banto_admin")).toBe(false);
   });
 });
+
+describe("管理画面のセッションの refresh（ほかの画面）", () => {
+  it("一時的な失敗でもセットアップの画面は出す（未ログインとして描く）。refresh の応答の形が壊れていても 500 にするだけで Cookie は残す", async () => {
+    const { sb, b } = await setup();
+    await expireIn(b, -10);
+    failRefresh(sb, 503);
+    expect((await b.get("/admin/setup")).status).toBe(200);
+    const cookie = b.cookies.get("banto_admin");
+    externalHosts.set(`${sb.url}/auth/v1/token?grant_type=refresh_token`, () => new Response(JSON.stringify({ access_token: "x" }), { status: 200 }));
+    expect((await b.get("/admin")).status).toBe(500);
+    expect(b.cookies.get("banto_admin")).toBe(cookie);
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { FakeStripe } from "./fake-stripe";
-import { ADDRESS, BASE, Browser, WEBHOOK_SECRET, appWith, checkout, memberMail, quoteFrom } from "./helpers";
+import { ADDRESS, BASE, Browser, WEBHOOK_SECRET, appWith, checkout, externalHosts, memberMail, quoteFrom } from "./helpers";
 
 /**
  * 0029_reservation_limits の Worker 側（2026-10-18 のコード監査のH2 / M7 / M10）。
@@ -129,6 +129,28 @@ describe("Webhook の照合（0029）", () => {
     expect(stripe.refunds).toEqual([{ account: "acct_attacker", payment_intent: expect.any(String), idempotencyKey: `refund-${ev.id}` }]);
     // 本物のアカウントからなら確定する
     await stripe.deliver(app, BASE, stripe.event(sessionId!, "checkout.session.completed"), WEBHOOK_SECRET);
+    expect(sb.tables.orders).toHaveLength(1);
+  });
+
+  it("Stripe Connect: 確定の後に記録できず、接続先を変えてから再送が届いても、その支払いで確定した注文は返金しない", async () => {
+    const { sb, stripe, sku, app, b } = setup();
+    await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
+    await checkout(b, "/my-shop");
+    const [sessionId] = [...stripe.sessions.keys()];
+    const ev = stripe.event(sessionId!, "checkout.session.completed");
+    // 確定はできたが record_webhook_event が落ちた（500 → Stripe が再送する）
+    externalHosts.set(`${sb.url}/rest/v1/rpc/record_webhook_event`, () => new Response(JSON.stringify({ message: "unavailable" }), { status: 503 }));
+    try {
+      expect((await stripe.deliver(app, BASE, ev, WEBHOOK_SECRET)).status).toBe(500);
+    } finally {
+      externalHosts.clear();
+    }
+    expect(sb.tables.orders).toHaveLength(1);
+    // 運営者が接続先を変えた後に、前のアカウントからの再送が届く
+    sb.tables.shops[0]!["stripe_account_id"] = "acct_new";
+    const again = await stripe.deliver(app, BASE, { ...ev, account: "acct_connected" }, WEBHOOK_SECRET);
+    expect(await again.json()).toMatchObject({ ignored: "wrong_account", confirmed: true });
+    expect(stripe.refunds).toHaveLength(0);
     expect(sb.tables.orders).toHaveLength(1);
   });
 

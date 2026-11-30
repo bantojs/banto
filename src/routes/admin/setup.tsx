@@ -280,7 +280,8 @@ async function renderSetup(c: AdminContext, opts: { error?: string; info?: strin
     );
   }
 
-  const session = db.hasOwner ? await loadSession(c) : null;
+  // Supabase Auth が一時的に答えないときも、原因を調べるこの画面は出す（未ログインとして描く）
+  const session = db.hasOwner ? await loadSession(c).catch(() => null) : null;
   const loggedIn = session !== null && (await ensureOwnerRow(c, session)) === "ok";
   const err = errorMessage(opts.error ?? c.req.query("error"));
 

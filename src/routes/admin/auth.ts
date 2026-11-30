@@ -79,9 +79,9 @@ export async function loadSession(c: AdminContext): Promise<SessionData | null> 
   if (data.expires_at - now > 60) return data;
   const auth = authClient(c);
   if (!auth) return null;
-  let session: AuthSession;
+  let fresh: SessionData;
   try {
-    session = await auth.refresh(data.refresh_token);
+    fresh = toSessionData(await auth.refresh(data.refresh_token));
   } catch (e) {
     if (refreshRejected(e)) return null;
     console.error("[banto] admin session: refresh failed temporarily:", e instanceof Error ? e.message : e);
@@ -89,7 +89,7 @@ export async function loadSession(c: AdminContext): Promise<SessionData | null> 
     throw new AdminSessionUnavailable(e);
   }
   const refreshed: SessionData = {
-    ...toSessionData(session),
+    ...fresh,
     ...(data.epoch !== undefined ? { epoch: data.epoch } : {}),
     ...(data.mfa ? { mfa: data.mfa } : {}),
   };
