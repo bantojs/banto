@@ -185,6 +185,59 @@ describe("Webhook の照合（0029）", () => {
     expect(sb.tables.reservations[0]!["status"]).toBe("pending");
   });
 
+  it("Stripe Connect: 同じイベントで返金すると決めたが返金の前に落ち、接続先を変えてから再送が届いたら、同じキーで返金をやり直す", async () => {
+    const { sb, stripe, sku, app, b } = setup();
+    await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
+    await checkout(b, "/my-shop");
+    const [sessionId] = [...stripe.sessions.keys()];
+    // 支払額が合わない → 返金すると決める（予約は refunded）→ 返金が一時的に失敗して 500
+    const ev = stripe.event(sessionId!, "checkout.session.completed", { amount_total: 50 });
+    stripe.failRefund = true;
+    expect((await stripe.deliver(app, BASE, ev, WEBHOOK_SECRET)).status).toBe(500);
+    stripe.failRefund = false;
+    expect(sb.tables.reservations[0]!["status"]).toBe("refunded");
+    // 接続先を変えた後に、前のアカウントから同じイベントの再送
+    sb.tables.shops[0]!["stripe_account_id"] = "acct_new";
+    const again = await stripe.deliver(app, BASE, { ...ev, account: "acct_connected" }, WEBHOOK_SECRET);
+    expect(await again.json()).toMatchObject({ ignored: "wrong_account", refunded: true });
+    expect(stripe.refunds).toEqual([{ account: "acct_connected", payment_intent: expect.any(String), idempotencyKey: `refund-${ev.id}` }]);
+    // 別のイベント（同じ支払いの別の通知）は二重に返さない
+    const other = await stripe.deliver(app, BASE, { ...stripe.event(sessionId!, "checkout.session.async_payment_succeeded", { amount_total: 50 }), account: "acct_connected" }, WEBHOOK_SECRET);
+    expect(await other.json()).toMatchObject({ ignored: "wrong_account", outcome: "refunded_elsewhere" });
+    expect(stripe.refunds).toHaveLength(1);
+    expect(sb.tables.orders).toHaveLength(0);
+  });
+
+  it("Stripe Connect: shop_id が uuid の形でない（Banto のショップではない）通知は、再送させずに記録する", async () => {
+    const { sb, stripe, sku, app, b } = setup();
+    await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
+    await checkout(b, "/my-shop");
+    const [sessionId] = [...stripe.sessions.keys()];
+    const base = stripe.event(sessionId!, "checkout.session.completed");
+    const obj = base.data.object as unknown as Record<string, unknown>;
+    const shops = `${sb.url}/rest/v1/shops?select=stripe_account_id&id=eq.shop-abc`;
+    let hit = 0;
+    externalHosts.set(shops, () => (hit++, new Response(JSON.stringify({ code: "22P02", message: "invalid input syntax for type uuid" }), { status: 400 })));
+    try {
+      const ev = { ...base, account: "acct_other", data: { object: { ...obj, metadata: { reservation_id: "order-123", shop_id: "shop-abc" }, client_reference_id: null } } };
+      const wh = await stripe.deliver(app, BASE, ev as typeof base, WEBHOOK_SECRET);
+      expect(wh.status).toBe(200);
+      expect(await wh.json()).toMatchObject({ ignored: "wrong_account", outcome: "no_reservation" });
+    } finally {
+      externalHosts.delete(shops);
+    }
+    expect(hit).toBe(1);
+    expect(stripe.refunds).toHaveLength(0);
+    // 22P02 でない 400（設定の誤りなど）は黙って捨てずに 500 で再送させる
+    externalHosts.set(shops, () => new Response(JSON.stringify({ code: "42703", message: "column does not exist" }), { status: 400 }));
+    try {
+      const ev = { ...base, id: "evt_cfg", account: "acct_other", data: { object: { ...obj, metadata: { reservation_id: "order-123", shop_id: "shop-abc" }, client_reference_id: null } } };
+      expect((await stripe.deliver(app, BASE, ev as typeof base, WEBHOOK_SECRET)).status).toBe(500);
+    } finally {
+      externalHosts.delete(shops);
+    }
+  });
+
   it("Stripe Connect: 別のアカウントの支払いを返金できなければ記録せず 500（再送させる）。未払い・期限切れは返金しない", async () => {
     const { sb, stripe, sku, app, b } = setup();
     await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });

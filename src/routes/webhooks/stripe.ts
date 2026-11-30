@@ -86,7 +86,15 @@ stripeWebhook.post("/", async (c: Ctx) => {
 
   // Connect のイベントは、そのショップの接続先アカウントからのものだけ受け付ける（別の接続済みアカウントが metadata を真似ても確定しない）
   if (typeof event.account === "string") {
-    const expected = await db.shopStripeAccount(shopId);
+    let expected: string | null;
+    try {
+      expected = await db.shopStripeAccount(shopId);
+    } catch (e) {
+      // shop_id が uuid の形でない（同じアカウントでほかの仕組みが metadata の名前を使った）: Banto のショップではない。再送させない
+      if (!invalidUuid(e)) throw e;
+      await db.recordWebhookEvent("stripe", event.id);
+      return c.json({ received: true, ignored: "wrong_account", outcome: "no_reservation" });
+    }
     if (expected !== event.account) {
       // 運営者が決済の途中で接続先を変えたときに起きる。確定はしない（別の接続済みアカウントの支払いで、このショップの予約を
       // 注文にさせない）。このショップの予約への支払い済みの通知なら、その支払いを支払われたアカウントで返金する（支払い済み・注文なし・
@@ -138,19 +146,25 @@ async function refundForeignPayment(c: Ctx, db: PrivilegedDb, event: StripeEvent
   try {
     done = await db.reservationPayment(reservationId, shopId);
   } catch (e) {
-    // ID の形が違う（PostgREST が uuid として読めず 400）なら Banto の予約ではない。それ以外の失敗は 500 で再送させる
-    if (e instanceof PrivilegedRpcError && e.status === 400) return "no_reservation";
+    // ID の形が違う（PostgREST が uuid として読めない、22P02）なら Banto の予約ではない。それ以外の失敗は 500 で再送させる
+    if (invalidUuid(e)) return "no_reservation";
     throw e;
   }
   if (done.status === null) return "no_reservation";
   // この支払いで確定した（接続先を変える前に確定し、記録の前に落ちた再送）なら返金しない。別の支払いで確定済みなら、これは 2 回目なので返す
   const refs = [session.payment_intent, session.id].filter((x): x is string => typeof x === "string");
   if (done.paymentRef !== null && refs.includes(done.paymentRef)) return "confirmed";
-  if (done.status === "refunded") return "refunded_elsewhere";
+  // 返金すると決めてある予約: 同じイベントで決めた（返金の前に落ちた再送）なら同じ冪等キーで返金をやり直す。別のイベントなら二重に返さない
+  if (done.status === "refunded" && done.refundEvent !== `stripe:${event.id}`) return "refunded_elsewhere";
   const cfg = c.get("adapters").config;
   const secretKey = cfg.get("STRIPE_SECRET_KEY");
   const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : null;
   if (!secretKey || !paymentIntent) throw new Error(`stripe webhook ${event.id}: cannot refund ${session.id} (secret key or payment_intent missing); not recording so Stripe retries`);
   await createStripeClient({ secretKey, context: cfg.get("STRIPE_CONTEXT"), fetch: c.get("deps").fetch }).refundPaymentIntent(event.account ?? null, paymentIntent, `refund-${event.id}`);
   return "refunded";
+}
+
+/** PostgREST が値を uuid として読めなかった（22P02）。Banto の ID ではない */
+function invalidUuid(e: unknown): boolean {
+  return e instanceof PrivilegedRpcError && e.status === 400 && /"code"\s*:\s*"22P02"/.test(e.dbMessage);
 }
