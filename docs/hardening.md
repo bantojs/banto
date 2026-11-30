@@ -77,6 +77,7 @@ Supabase のパスワードが漏れても管理画面に入れないので、�
 
 - **Authentication → Sign In / Providers → Email → Allow new users to sign up**: 会員機能を使わないなら **オフ**（docs/setup.md §6）
 - **Authentication → Rate Limits**: ログイン試行と OTP の上限を確認する（既定で IP ごとの制限があります）
+- **Authentication の設定の Refresh token reuse interval**（画面の場所は Supabase の版で変わります）: 既定（10 秒）のままにする。管理画面は期限の 1 分前から refresh し、同じ Cookie の並行するリクエストがそれぞれ refresh しても、この猶予のあいだはどちらも続けられます。0 にすると、並行した refresh で使い回しと見なされてログアウトすることがあります。refresh が Supabase の一時的な失敗で通らないときは、Banto はログアウトさせずにエラーの画面を出します
 - **Project Settings → API**: `service_role` キーは Cloudflare の Secret 以外に貼らない。漏れたら **ここで再生成** → Cloudflare の値を差し替え
 - **Database → Backups**: 無料プランには無い（[docs/backup.md](backup.md)）
 - **プランの上限**（0052）: AI 用トークンや取り込みの誤操作で商品や会員が大量にできるのを止めたいときは、Supabase の SQL エディタで `select site_settings_set('plan_limits', '{"products": 1000, "customers": 5000}');` を実行します（管理画面からは入れられません。今の数は「サイトの設定」に出ます）

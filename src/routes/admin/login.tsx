@@ -93,7 +93,11 @@ login.post("/login", async (c: AdminContext) => {
 });
 
 login.post("/logout", async (c: AdminContext) => {
-  const session = await loadSession(c);
+  // refresh が一時的に失敗しても、この端末の Cookie は消す（世代を上げられないのはログに残る）
+  const session = await loadSession(c).catch((e: unknown) => {
+    console.error("[banto] admin logout:", e instanceof Error ? e.message : e);
+    return null;
+  });
   clearSessionCookie(c);
   // 世代を上げる（0030）: この人のすべての端末の Cookie が使えなくなる。access_token の残り時間に関係なく即時
   if (session) await bumpSessionEpoch(c, session);

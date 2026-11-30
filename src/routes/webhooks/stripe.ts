@@ -88,10 +88,19 @@ stripeWebhook.post("/", async (c: Ctx) => {
   if (typeof event.account === "string") {
     const expected = await db.shopStripeAccount(shopId);
     if (expected !== event.account) {
-      // 運営者が決済の途中で接続先を変えた・外したときに起きる。支払いは済んでいて注文も返金も無いので、ログに残して運営者が気づけるように
-      console.error(`[banto] stripe webhook ${event.id}: event from account ${event.account} but shop ${shopId} is connected to ${expected ?? "none"}; ignored (payment is neither confirmed nor refunded)`);
+      // 運営者が決済の途中で接続先を変えた・外したときに起きる。確定はしない（別の接続済みアカウントの支払いで、このショップの予約を
+      // 注文にさせない）。支払い済みなら、その支払いを支払われたアカウントで返金する（支払い済み・注文なし・返金なしにしない）。
+      // 返金は支払われたアカウントのお金を戻すだけなので、どのアカウントからでも害は無い。返金できなければ 500 で Stripe に再送させる
+      const paid = CONFIRM_EVENTS.has(event.type) && session.payment_status === "paid";
+      console.error(`[banto] stripe webhook ${event.id}: event from account ${event.account} but shop ${shopId} is connected to ${expected ?? "none"}; not confirmed${paid ? ", refunding the payment" : ""}`);
+      if (paid) {
+        const secretKey = cfg.get("STRIPE_SECRET_KEY");
+        const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : null;
+        if (!secretKey || !paymentIntent) throw new Error(`stripe webhook ${event.id}: cannot refund ${session.id} (secret key or payment_intent missing); not recording so Stripe retries`);
+        await createStripeClient({ secretKey, context: cfg.get("STRIPE_CONTEXT"), fetch: c.get("deps").fetch }).refundPaymentIntent(event.account, paymentIntent, `refund-${event.id}`);
+      }
       await db.recordWebhookEvent("stripe", event.id);
-      return c.json({ received: true, ignored: "wrong_account" });
+      return c.json({ received: true, ignored: "wrong_account", ...(paid ? { refunded: true } : {}) });
     }
   }
 

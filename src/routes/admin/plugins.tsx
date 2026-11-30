@@ -71,6 +71,7 @@ plugins.get("/:shopId/plugins", requireOwner, async (c: AdminContext) => {
             ) : null}
             {p.id === "email_resend" ? <p class="muted">{tf("plugins.mail_transport", { name: mailTransportName(cfg) ?? `${cfg.get("MAIL_TRANSPORT")} (?)` })}</p> : null}
             {p.id === "email_resend" && smtpHostIsIpWithTls(cfg) ? <p class="notice">{t("plugins.smtp_host_ip")}</p> : null}
+            {p.id === "amazon_pay" && !cfg.get("AMAZON_PAY_IPN_TOPIC_ARNS") && !cfg.get("AMAZON_PAY_IPN_TOPIC_ACCOUNTS") ? <p class={row?.enabled ? "error" : "notice"}>{t("plugins.amazon_pay_ipn_off")}</p> : null}
             {missing.length > 0 ? (
               <p class="notice">
                 {t("plugins.missing_secrets")} <code>{missing.join(", ")}</code>

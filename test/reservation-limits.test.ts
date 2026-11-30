@@ -119,14 +119,36 @@ describe("Webhook の照合（0029）", () => {
     await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
     await checkout(b, "/my-shop");
     const [sessionId] = [...stripe.sessions.keys()];
-    const wh = await stripe.deliver(app, BASE, { ...stripe.event(sessionId!, "checkout.session.completed"), account: "acct_attacker" }, WEBHOOK_SECRET);
+    const ev = { ...stripe.event(sessionId!, "checkout.session.completed"), account: "acct_attacker" };
+    const wh = await stripe.deliver(app, BASE, ev, WEBHOOK_SECRET);
     expect(wh.status).toBe(200);
-    expect(await wh.json()).toMatchObject({ ignored: "wrong_account" });
+    expect(await wh.json()).toMatchObject({ ignored: "wrong_account", refunded: true });
     expect(sb.tables.orders).toHaveLength(0);
     expect(sb.tables.reservations[0]!["status"]).toBe("pending");
+    // 支払われたアカウント（接続先を変える前のアカウントなど）で返金する。支払い済み・注文なし・返金なしにしない
+    expect(stripe.refunds).toEqual([{ account: "acct_attacker", payment_intent: expect.any(String), idempotencyKey: `refund-${ev.id}` }]);
     // 本物のアカウントからなら確定する
     await stripe.deliver(app, BASE, stripe.event(sessionId!, "checkout.session.completed"), WEBHOOK_SECRET);
     expect(sb.tables.orders).toHaveLength(1);
+  });
+
+  it("Stripe Connect: 別のアカウントの支払いを返金できなければ記録せず 500（再送させる）。未払い・期限切れは返金しない", async () => {
+    const { sb, stripe, sku, app, b } = setup();
+    await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
+    await checkout(b, "/my-shop");
+    const [sessionId] = [...stripe.sessions.keys()];
+    stripe.failRefund = true;
+    const ev = { ...stripe.event(sessionId!, "checkout.session.completed"), account: "acct_old" };
+    expect((await stripe.deliver(app, BASE, ev, WEBHOOK_SECRET)).status).toBe(500);
+    expect(sb.calls.some((x) => x.includes("record_webhook_event"))).toBe(false);
+    stripe.failRefund = false;
+    const unpaid = await stripe.deliver(app, BASE, { ...stripe.event(sessionId!, "checkout.session.completed", { payment_status: "unpaid" }), account: "acct_old" }, WEBHOOK_SECRET);
+    expect(await unpaid.json()).toEqual({ received: true, ignored: "wrong_account" });
+    const expired = await stripe.deliver(app, BASE, { ...stripe.event(sessionId!, "checkout.session.expired"), account: "acct_old" }, WEBHOOK_SECRET);
+    expect(await expired.json()).toEqual({ received: true, ignored: "wrong_account" });
+    expect(stripe.refunds).toHaveLength(0);
+    expect(sb.tables.orders).toHaveLength(0);
+    expect(sb.tables.reservations[0]!["status"]).toBe("pending");
   });
 });
 
