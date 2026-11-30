@@ -94,3 +94,21 @@ describe("連携の URL の形（0142）", () => {
     expect(sb.tables.hook_endpoints.map((e) => e["url"])).toEqual(["https://xn--r8jz45g.jp/hook"]);
   });
 });
+
+describe("連携の URL のポート", () => {
+  it("80・443・8080・8443 以外のポートは登録できない。前からある送信先は一覧で知らせ、URL を変えなければほかは保存できる", async () => {
+    const { sb, shop, app } = setup();
+    externalHosts.set("https://old.example:9000/", async () => new Response("{}", { status: 404 }));
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const bad = await b.post(`/admin/shops/${shop.id}/hooks`, { url: "https://plugin.example:9000/h", name: "a", events: "order.paid", enabled: "on" });
+    expect(bad.headers.get("location")).toContain("flash=invalid_url");
+    expect(sb.tables.hook_endpoints).toHaveLength(0);
+    sb.tables.hook_endpoints.push({ id: "ep-port", shop_id: shop.id, name: "old", url: "https://old.example:9000/h", events: ["order.paid"], enabled: true, manifest: null, settings: {}, created_at: "" });
+    const html = await (await b.get(`/admin/shops/${shop.id}/hooks`)).text();
+    expect(html).toContain("この URL には送れません");
+    expect(await (await b.get(`/admin/shops/${shop.id}/hooks/ep-port`)).text()).toContain("この URL には送れません");
+    const path = `/admin/shops/${shop.id}/hooks/ep-port`;
+    const res = await b.post(path, { url: "https://old.example:9000/h", name: "old", events: "order.shipped" });
+    expect(res.headers.get("location")).toBe(`${path}?flash=saved`);
+  });
+});

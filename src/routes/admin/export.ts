@@ -123,11 +123,12 @@ exportRoute.post("/:shopId/restore", requireOwner, async (c: AdminContext) => {
     if (rows !== undefined && !Array.isArray(rows)) return c.redirect(`${base}?flash=restore_invalid`);
     tables[name] = Array.isArray(rows) ? rows : [];
   }
-  // 連携の送信先: 今の決まり（0142）で受けない形の URL の行は飛ばして数える。1 行でも DB に断られると、商品・注文も含めて復元の全体が戻るため
+  // 連携の送信先: 今の決まり（0142）で受けない形の URL の行は飛ばして数える。1 行でも DB に断られると、商品・注文も含めて復元の全体が戻るため。
+  // ポート（80・443・8080・8443 以外）は DB では断られないので残す（連携の一覧で知らせ、送る直前の判定で送らない）
   const endpoints = tables["hook_endpoints"] ?? [];
   const usable = endpoints.filter((r) => {
     const u = r && typeof r === "object" ? (r as Record<string, unknown>)["url"] : null;
-    return typeof u === "string" && (bundledPluginIdFromUrl(u) !== null || externalHookUrl(u));
+    return typeof u === "string" && (bundledPluginIdFromUrl(u) !== null || externalHookUrl(u, { anyPort: true }));
   });
   const skippedEndpoints = endpoints.length - usable.length;
   tables["hook_endpoints"] = usable;

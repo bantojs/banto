@@ -229,6 +229,7 @@ hooks.get("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
                     <a href={`/admin/shops/${shop.id}/hooks/${e.id}`}>{e.name}</a>
                   </span>
                   {!e.enabled ? <span class="badge ng">{t("hooks.disabled")}</span> : null}
+                  {blockedHookTarget(e.url) ? <span class="badge ng">{t("hooks.blocked_target")}</span> : null}
                 </td>
                 <td>
                   <code>{e.url}</code>
@@ -453,6 +454,8 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
           </section>
         ) : null}
       </div>
+      {/* 送れない URL（社内のアドレス・80/443/8080/8443 以外のポート）。つないだ連携は URL を変えられないので、外してつなぎ直す */}
+      {blockedHookTarget(endpoint.url) ? <p class="error">{t(conn ? "hooks.blocked_target_connected" : "hooks.blocked_target")}</p> : null}
       {conn ? <ConnectionCard shopId={shop.id} endpointId={endpoint.id} conn={conn} canReconnect={connectable(endpoint.manifest)} /> : null}
       {/* 登録・保存のときにマニフェストを読めなかった外部の送信先。プラグインの欄（設定・お店の行動を渡す等）が出ない理由を見せる */}
       {!endpoint.manifest && bundledPluginIdFromUrl(endpoint.url) === null ? <p class="muted">{t("hooks.manifest_absent")}</p> : null}

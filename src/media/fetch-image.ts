@@ -12,7 +12,7 @@
  *   - 名前を引いた先のアドレスは、Node では接続の直前に確かめる（adapters.publicFetch、src/adapters/node/public-fetch.ts）
  */
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
-import { classifyHost } from "./address";
+import { WEB_PORTS, classifyHost } from "./address";
 
 const MAX_REDIRECTS = 3;
 /**
@@ -21,7 +21,6 @@ const MAX_REDIRECTS = 3;
  */
 export const IMAGE_FETCH_TIMEOUT_MS = 30_000;
 export const ORIGINAL_FETCH_TIMEOUT_MS = 60_000;
-const ALLOWED_PORTS = new Set(["", "80", "443", "8080", "8443"]);
 /** publicFetch が「名前を引いた先が社内のアドレス」で繋がなかったときのエラーの code */
 export const BLOCKED_ADDRESS = "EBANTOBLOCKED";
 
@@ -45,7 +44,7 @@ function checkUrl(raw: string): URL {
   }
   if (u.protocol !== "https:" && u.protocol !== "http:") throw new ImageFetchError("image_url must be http(s)", "bad_url");
   if (u.username || u.password) throw new ImageFetchError("image_url must not contain credentials", "bad_url");
-  if (classifyHost(u.hostname) === "blocked" || !ALLOWED_PORTS.has(u.port)) throw new ImageFetchError("image_url host not allowed", "host_not_allowed");
+  if (classifyHost(u.hostname) === "blocked" || !WEB_PORTS.has(u.port)) throw new ImageFetchError("image_url host not allowed", "host_not_allowed");
   return u;
 }
 
