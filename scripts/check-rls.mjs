@@ -91,6 +91,7 @@ const AUTHENTICATED_FUNCTIONS = new Set([
   "article_positions_set", // 0116: ブログの記事を手で並べる順（中で content の項目を確かめる）
   "size_chart_set", // 0095: 採寸表の 1 つの段を置き換える（中で catalog の項目を確かめる）
   "page_layouts_set", // 0101: 固定ページをトップ・記事のひな形に割り当てる（中で content の項目とショップのページ・ブログかを確かめる）
+  "hook_deliveries_retry", // 0186: 失敗した配信を送り直す（中で integrations の項目・その連携の failed だけを確かめ、監査ログに残す）
   "hook_storefront_events_set", // 0107: 連携ごとにお店の行動を渡す許し（中で integrations の項目・マニフェストの範囲を確かめ、監査ログに残す）
   "store_fields_set", // 0126: 実店舗の独自項目の定義（中で組織の owner / admin かを確かめる）
   "product_favorite_counts", // 0123: 商品ごとのお気に入りの人数だけ（中で catalog か customers の項目を確かめる。だれかは返さない）
