@@ -438,6 +438,8 @@ export interface PrivilegedDb {
   /** 0112: 選んだ slug の商品（product_member_pick） */
   productMemberPick(args: Record<string, unknown>): Promise<unknown>;
   productMemberSkus(args: Record<string, unknown>): Promise<unknown>;
+  /** 0185: カートの行の商品の画像（product_member_images） */
+  productMemberImages(args: Record<string, unknown>): Promise<unknown>;
   /** 0100: 会員限定のページ・記事の読み取り（page_member_get / article_member_get / articles_member_page。ブログをまたぐ articles_member_multi は 0140） */
   contentMemberRpc(fn: "page_member_get" | "article_member_get" | "articles_member_page" | "articles_member_multi", args: Record<string, unknown>): Promise<unknown>;
   /** 0097: 本文のブロックの出し分けに使う会員の条件（モジュールが OFF なら空） */
@@ -830,6 +832,7 @@ export function createPrivilegedDb(opts: PrivilegedDbOptions): PrivilegedDb {
     productMemberGet: (args) => rpc<unknown>("product_member_get", args),
     productMemberPick: (args) => rpc<unknown>("product_member_pick", args),
     productMemberSkus: (args) => rpc<unknown>("product_member_skus", args),
+    productMemberImages: (args) => rpc<unknown>("product_member_images", args),
     contentMemberRpc: (fn, args) => rpc<unknown>(fn, args),
     shopAudiencesRender: async (shopId) => {
       const r = await rpc<unknown>("shop_audiences_render", { p_shop_id: shopId });

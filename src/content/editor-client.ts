@@ -151,6 +151,8 @@ export function pageEditorClient() {
     if (/^[a-z0-9][a-z0-9-]{0,62}$/.test(category)) parts.push(`category=${category}`);
     const tag = related ? "" : attr(n, "data-tag").replace(/["\n\r]/g, "").trim().slice(0, 50);
     if (tag) parts.push(/\s/.test(tag) ? `tag="${tag}"` : `tag=${tag}`);
+    // セール中の商品だけ（0184）
+    if (!related && attr(n, "data-sale") === "1") parts.push("sale=1");
     const limit = Number(attr(n, "data-limit"));
     parts.push(`limit=${Number.isInteger(limit) && limit >= 1 && limit <= 24 ? limit : 8}`);
     parts.push(`layout=${attr(n, "data-layout") === "scroll" ? "scroll" : "grid"}`);

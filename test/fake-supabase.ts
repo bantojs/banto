@@ -229,6 +229,8 @@ export class FakeSupabase {
   memberFreeShippingFail?: boolean;
   /** product_public_pick / product_member_pick を引いた回数（0112。ページのブロックをまとめて 1 回で引くか） */
   pickCalls = 0;
+  /** product_member_images を引いた回数（0185。会員だけに見せる商品がカートにあるときだけ引くか） */
+  memberImageCalls = 0;
   /** 0070 のパスキーの追加の券 */
   passkeyTickets: Row[] = [];
   /** 0067 の order_lookup_failures（外れた照会） */
@@ -1353,6 +1355,9 @@ export class FakeSupabase {
     if (filterArgs.length > 0 && !this.appliedMigrations.includes("0150_product_list_filters")) return json({ code: "PGRST202", message: "Could not find the function public.product_public_list" }, 404);
     // 0153: 選択肢（在庫のある SKU の選択肢、同じ鍵はどれか・鍵どうしはすべて）
     if ("p_options" in args && !this.appliedMigrations.includes("0153_product_option_stock")) return json({ code: "PGRST202", message: "Could not find the function public.product_public_list" }, 404);
+    // 0184: セール中（通常価格のある SKU を 1 つでも持つ）
+    if ("p_sale" in args && !this.appliedMigrations.includes("0184_product_sale_filter")) return json({ code: "PGRST202", message: "Could not find the function public.product_public_list" }, 404);
+    const wantSale = args["p_sale"] === true;
     const wantOptions = (args["p_options"] ?? null) as Record<string, string[]> | null;
     const wantTags = [...new Set([...((args["p_tags"] as string[] | null) ?? []), ...(typeof args["p_tag"] === "string" ? [args["p_tag"]] : [])].map((t) => [...t.trim()].slice(0, 50).join("")).filter(Boolean))];
     if (wantTags.length > 5) return json({ code: "22023", message: "too_many_tags" }, 400);
@@ -1360,7 +1365,7 @@ export class FakeSupabase {
     const priceMax = args["p_price_max"] == null ? null : Number(args["p_price_max"]);
     if ((priceMin !== null && priceMin < 0) || (priceMax !== null && priceMax < 0)) return json({ code: "22023", message: "invalid_price_filter" }, 400);
     const rawQ = typeof args["p_q"] === "string" ? args["p_q"].trim() : "";
-    if (searchTooShort(rawQ) && wantTags.length === 0 && !args["p_category_ids"] && !args["p_brand"]) return json({ code: "22023", message: "q_too_short" }, 400);
+    if (searchTooShort(rawQ) && wantTags.length === 0 && !args["p_category_ids"] && !args["p_brand"] && !wantSale) return json({ code: "22023", message: "q_too_short" }, 400);
     const sort = String(args["p_sort"] ?? "new");
     const cats = args["p_category_ids"] as string[] | null;
     const brand = args["p_brand"] as string | null;
@@ -1389,6 +1394,7 @@ export class FakeSupabase {
       .filter((p) => !wantOptions || Object.entries(wantOptions).every(([k, vals]) => vals.length === 0 || this.optionStock(p["id"]).some((o) => o.key === k && vals.includes(o.value))))
       .filter((p) => !cats || cats.includes(String(p["category_id"])) || ((p["extra_category_ids"] ?? []) as string[]).some((c) => cats.includes(c)))
       .filter((p) => !brand || p["brand"] === brand)
+      .filter((p) => !wantSale || this.hasSale(p["id"]))
       .filter((p) => qWords.every((w) => text(p).includes(w)))
       .filter((p) => since === null || Date.parse(String(p["updated_at"])) > since)
       .map((p) => {
@@ -1476,7 +1482,7 @@ export class FakeSupabase {
     return [...m.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : b.count - a.count));
   }
 
-  private productPublicFacets(shopId: string, tagLimit: number): { tags: { tag: string; count: number }[]; categories: Record<string, number>; price_max?: number | null; brands?: { brand: string; count: number }[] } {
+  private productPublicFacets(shopId: string, tagLimit: number): { tags: { tag: string; count: number }[]; categories: Record<string, number>; price_max?: number | null; brands?: { brand: string; count: number }[]; sale?: number } {
     // 0150 から price_max（公開の一覧に出る商品のいちばん高い一覧の価格）
     const withMax = this.appliedMigrations.includes("0150_product_list_filters");
     if (!this.shopPublished(shopId)) return { tags: [], categories: {}, ...(withMax ? { price_max: null } : {}) };
@@ -1500,7 +1506,14 @@ export class FakeSupabase {
       ...(this.appliedMigrations.includes("0153_product_option_stock") ? { options: this.optionFacets(products.filter((p) => this.productOpen(p, []))) } : {}),
       // 0162 から brands（ブランドごとの公開の商品の数、多い順に 100 まで）
       ...(this.appliedMigrations.includes("0162_vendor_facets") ? { brands: this.brandFacets(products.filter((p) => this.productOpen(p, []))) } : {}),
+      // 0184 から sale（セール中の公開の商品の数）
+      ...(this.appliedMigrations.includes("0184_product_sale_filter") ? { sale: products.filter((p) => this.productOpen(p, []) && this.hasSale(p["id"])).length } : {}),
     };
+  }
+
+  /** セール中（通常価格のある SKU を 1 つでも持つ。0184 の products.has_sale） */
+  private hasSale(productId: unknown): boolean {
+    return this.tables.skus.some((k) => k["product_id"] === productId && k["compare_at_price_jpy"] != null);
   }
 
   private brandFacets(products: Row[]): { brand: string; count: number }[] {
@@ -1769,6 +1782,17 @@ export class FakeSupabase {
     if (fn === "product_public_member_prices") {
       const ids = (args["p_sku_ids"] ?? []) as string[];
       return json(ids.map((id) => ({ sku_id: id, member_price_jpy: this.memberUnitPrice(id, null).floor })).filter((x) => x.member_price_jpy !== null));
+    }
+    if (fn === "product_member_images") {
+      // 0185: 会員の読み取りの経路の画像（見せる商品は product_member_skus と同じ）
+      if (!this.appliedMigrations.includes("0185_member_cart_images")) return json({ code: "PGRST202", message: "Could not find the function public.product_member_images" }, 404);
+      this.memberImageCalls++;
+      const aud = this.memberAudienceIds(args);
+      const ids = (args["p_product_ids"] ?? []) as string[];
+      if (ids.length > 100) return json({ code: "P0001", message: "too_many_products" }, 400);
+      if (!this.shopPublished(args["p_shop_id"])) return json([]);
+      const open = new Set(this.tables.products.filter((x) => x["shop_id"] === args["p_shop_id"] && ids.includes(String(x["id"])) && x["published"] === true && this.productOpen(x, aud)).map((x) => x["id"]));
+      return json(this.tables.product_images.filter((i) => open.has(i["product_id"])).sort((a, b) => Number(a["sort_order"]) - Number(b["sort_order"])));
     }
     if (fn === "product_member_get" || fn === "product_member_skus") {
       const aud = this.memberAudienceIds(args);

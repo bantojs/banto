@@ -10,7 +10,7 @@
 import { memberNewsHref } from "../../modules/member-news";
 import { productFields } from "../../products/fields";
 import { shopifySortName } from "../../storefront/list-sort";
-import { VENDOR_PARAM, filterNoindex, type ListFilter } from "../../storefront/list-filter";
+import { SALE_PARAM, VENDOR_PARAM, filterNoindex, type ListFilter } from "../../storefront/list-filter";
 import { articleFieldDefs, fieldValues } from "../../blog/fields";
 import { optionSwatchesOf } from "../../products/option-swatches";
 import { optionNamesOf } from "../../products/option-names";
@@ -147,7 +147,9 @@ async function loadLiquidChoice(c: Ctx, s: LiquidScope, known?: { cartLines: Car
 /** カートの行の商品の画像（行が無ければ DB に問い合わせない。お店の画面の一覧と同じく短く覚える） */
 export async function cartImagesFor(sf: StorefrontData, shop: PublicShop, lines: CartLine[]): Promise<CartImages> {
   if (lines.length === 0) return new Map();
-  const rows = await sf.cartImages(shop, lines.map((l) => l.product.id));
+  // 会員だけに見せる商品（0098 の hide）の画像だけ、会員の読み取りの経路で足す（0185。ほかは今までどおり覚えた結果）
+  const hidden = lines.filter((l) => l.product.audience_id && l.product.audience_mode === "hide").map((l) => l.product.id);
+  const rows = await sf.cartImages(shop, lines.map((l) => l.product.id), hidden);
   const out = new Map<string, ProductImageRow[]>();
   for (const r of rows) out.set(r.product_id, [...(out.get(r.product_id) ?? []), r]);
   return out;
@@ -411,7 +413,7 @@ export function productPartValues(c: Ctx, s: LiquidScope, detail: ProductDetail,
 export function collectionPartValues(
   c: Ctx,
   s: LiquidScope,
-  p: { page: ProductListPage; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; q?: string; sort?: ProductSort },
+  p: { page: ProductListPage; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; saleCount?: number; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; q?: string; sort?: ProductSort },
 ): Record<string, unknown> {
   const u = { shopPath: s.ctx.shopPath, mediaBaseUrl: mediaBaseUrl(c), optionNames: optionNamesOf(s.shop.option_names), optionSwatches: optionSwatchesOf(s.shop.option_swatches), productFields: productFields(s.shop.settings) };
   const products = p.page.items.map((x) => productFromSummary(u, x));
@@ -437,10 +439,10 @@ type VendorFacet = { brand: string; count: number };
  * collection.filters: 0153 が当たっていれば選択肢ごとの list（Shopify の形。値ごとに url_to_add / url_to_remove）、
  * 0150 が当たっていれば価格の price_range。当たる前は空
  */
-function listFilters(shopPath: string, p: { category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; q?: string; sort?: ProductSort }) {
+function listFilters(shopPath: string, p: { category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; saleCount?: number; q?: string; sort?: ProductSort }) {
   const cur = p.filter;
-  const urlWith = (o: { options?: Record<string, string[]>; price?: boolean; vendor?: string | null }) =>
-    listUrl(shopPath, { category: p.category?.slug, tags: cur.tags, ...(o.price === false ? {} : { priceMin: cur.priceMin, priceMax: cur.priceMax }), options: o.options ?? cur.options, vendor: o.vendor === undefined ? cur.vendor : o.vendor, q: p.q, sort: p.sort });
+  const urlWith = (o: { options?: Record<string, string[]>; price?: boolean; vendor?: string | null; sale?: boolean }) =>
+    listUrl(shopPath, { category: p.category?.slug, tags: cur.tags, ...(o.price === false ? {} : { priceMin: cur.priceMin, priceMax: cur.priceMax }), options: o.options ?? cur.options, vendor: o.vendor === undefined ? cur.vendor : o.vendor, sale: o.sale ?? cur.sale, q: p.q, sort: p.sort });
   const out: unknown[] = [];
   for (const g of p.optionFacets ?? []) {
     const chosen = cur.options?.[g.key] ?? [];
@@ -477,6 +479,11 @@ function listFilters(shopPath: string, p: { category?: CategoryRow; filter: List
     }));
     out.push({ label: t("store.vendor_filter_label"), param_name: VENDOR_PARAM, type: "list", presentation: "text", values, active_values: values.filter((v) => v.active), inactive_values: values.filter((v) => !v.active), url_to_remove: urlWith({ vendor: null }) });
   }
+  // セール中（0184）: Shopify の boolean の形。値は "1" の 1 つだけ（選んでいないときは絞らない）
+  if (p.saleCount !== undefined) {
+    const values = [{ label: t("store.sale_filter_label"), value: "1", count: p.saleCount, active: Boolean(cur.sale), param_name: SALE_PARAM, url_to_add: urlWith({ sale: true }), url_to_remove: urlWith({ sale: false }) }];
+    out.push({ label: t("store.sale_filter_label"), param_name: SALE_PARAM, type: "boolean", presentation: "text", values, active_values: values.filter((v) => v.active), inactive_values: values.filter((v) => !v.active), url_to_remove: urlWith({ sale: false }) });
+  }
   if (p.priceRange) out.push(priceRangeFilter({ min: cur.priceMin, max: cur.priceMax, rangeMax: p.priceRange.max, urlToRemove: urlWith({ price: false }) }));
   return out;
 }
@@ -490,7 +497,7 @@ export function renderListing(
   c: Ctx,
   s: LiquidScope,
   choice: LiquidChoice,
-  p: { page: ProductListPage; categories: CategoryRow[]; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; search?: { q: string; performed: boolean }; top: boolean; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; sort?: ProductSort; path: string },
+  p: { page: ProductListPage; categories: CategoryRow[]; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; saleCount?: number; search?: { q: string; performed: boolean }; top: boolean; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; sort?: ProductSort; path: string },
 ): Response | null {
   const tag = p.filter.tags[0];
   const u = { shopPath: s.ctx.shopPath, mediaBaseUrl: mediaBaseUrl(c), optionNames: optionNamesOf(s.shop.option_names), optionSwatches: optionSwatchesOf(s.shop.option_swatches), productFields: productFields(s.shop.settings) };

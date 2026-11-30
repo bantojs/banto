@@ -141,7 +141,9 @@ export async function bodyBlocks(d: BodyBlocksDeps, body: string, categories: Ca
         if (block.from) return { block, items: [] as ProductItems };
         if (block.related) return { block, items: await relatedProducts(d, block, categories) };
         try {
-          const r = await d.sf.productPage(d.shop, { ...(block.category ? { category: block.category } : {}), ...(block.tag ? { tag: block.tag } : {}), sort: block.sort, limit: block.limit }, categories);
+          const r = await d.sf.productPage(d.shop, { ...(block.category ? { category: block.category } : {}), ...(block.tag ? { tag: block.tag } : {}), ...(block.sale ? { sale: true } : {}), sort: block.sort, limit: block.limit }, categories);
+          // セール中のブロックは 0184 の前は何も並べない（絞らずにすべての商品を「セール」として出さない）
+          if (r?.saleIgnored) return { block, items: [] as ProductItems };
           return { block, items: r?.items ?? [] };
         } catch (e) {
           console.error("[banto] page products:", e);
