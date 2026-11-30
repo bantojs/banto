@@ -229,6 +229,8 @@ export class FakeSupabase {
   memberFreeShippingFail?: boolean;
   /** product_public_pick / product_member_pick を引いた回数（0112。ページのブロックをまとめて 1 回で引くか） */
   pickCalls = 0;
+  /** product_member_images を引いた回数（0185。会員だけに見せる商品がカートにあるときだけ引くか） */
+  memberImageCalls = 0;
   /** 0070 のパスキーの追加の券 */
   passkeyTickets: Row[] = [];
   /** 0067 の order_lookup_failures（外れた照会） */
@@ -1784,6 +1786,7 @@ export class FakeSupabase {
     if (fn === "product_member_images") {
       // 0185: 会員の読み取りの経路の画像（見せる商品は product_member_skus と同じ）
       if (!this.appliedMigrations.includes("0185_member_cart_images")) return json({ code: "PGRST202", message: "Could not find the function public.product_member_images" }, 404);
+      this.memberImageCalls++;
       const aud = this.memberAudienceIds(args);
       const ids = (args["p_product_ids"] ?? []) as string[];
       if (ids.length > 100) return json({ code: "P0001", message: "too_many_products" }, 400);

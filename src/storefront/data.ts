@@ -457,16 +457,25 @@ export class StorefrontData {
   }
 
   /**
-   * カートの行の商品の画像（item.image）。ゲストは公開中の商品のもの（RLS）を商品の組ごとに短時間覚える。
-   * 会員は 0185 から会員の読み取りの経路（会員だけに見せる商品も、合う会員なら）。会員の結果は覚えない（ゲストの結果と混ぜない）
+   * カートの行の商品の画像（item.image）。公開中の商品のもの（RLS）を商品の組ごとに短時間覚える。
+   * 会員だけに見せる商品（hidden、0098 の hide）は匿名では 0 行なので、会員なら 0185 から会員の読み取りの経路でその商品の分だけ足す
+   * （会員の結果は覚えない・ゲストの結果と混ぜない。カートに会員だけに見せる商品が無ければ DB の往復は今までどおり）
    */
-  async cartImages(shop: PublicShop, productIds: readonly string[]): Promise<ProductImageRow[]> {
+  async cartImages(shop: PublicShop, productIds: readonly string[], hidden: readonly string[] = []): Promise<ProductImageRow[]> {
     const ids = [...new Set(productIds)].sort();
     if (ids.length === 0) return [];
-    if (this.reader && (await this.migratedTo(MEMBER_CART_IMAGES_MIGRATION))) {
-      const r = await this.reader.images(ids);
-      return (Array.isArray(r) ? (r as ProductImageRow[]) : []).sort((a, b) => a.sort_order - b.sort_order);
-    }
+    const hiddenIds = [...new Set(hidden)].filter((x) => ids.includes(x)).sort();
+    const memberPart = hiddenIds.length > 0 && this.reader && (await this.migratedTo(MEMBER_CART_IMAGES_MIGRATION)) ? this.reader : null;
+    const [open, member] = await Promise.all([
+      this.cartImagesOpen(shop, ids),
+      memberPart ? memberPart.images(hiddenIds).then((r) => (Array.isArray(r) ? (r as ProductImageRow[]) : [])) : Promise.resolve([] as ProductImageRow[]),
+    ]);
+    if (member.length === 0) return open;
+    const has = new Set(open.map((r) => r.product_id));
+    return [...open, ...member.filter((r) => !has.has(r.product_id))].sort((a, b) => a.sort_order - b.sort_order);
+  }
+
+  private async cartImagesOpen(shop: PublicShop, ids: string[]): Promise<ProductImageRow[]> {
     const key = `cart_images:${shop.id}:${ids.join(",")}`;
     const hit = await this.cache.get<ProductImageRow[]>(key);
     if (hit) return hit;

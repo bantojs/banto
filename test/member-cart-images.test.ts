@@ -42,6 +42,7 @@ function setup(applied?: string[]) {
   const tk = sb.addSku(shop.id, tee.id, { code: "TEE-1", price_jpy: 1000, available: 3 });
   sb.tables.product_images.push({ id: crypto.randomUUID(), shop_id: shop.id, product_id: tee.id, storage_key: `products/${shop.id}/tee.webp`, thumb_key: null, sort_order: 0, options: {}, created_at: new Date().toISOString() });
   sb.tables.customers.push({ id: crypto.randomUUID(), shop_id: shop.id, email: "gold@example.com", session_epoch: 0, attributes: { rank: "gold" } });
+  sb.tables.customers.push({ id: crypto.randomUUID(), shop_id: shop.id, email: "silver@example.com", session_epoch: 0, attributes: { rank: "silver" } });
   const mail = memberMail(sb, shop.id);
   dispose = mail.dispose;
   const storage = new MemoryStorage(`${BASE}/media`);
@@ -56,7 +57,7 @@ const cartJs = async (b: Browser) => {
 
 describe("会員だけに見せる商品のカートの画像（0185）", () => {
   it("合う会員のカート・/cart.js に画像が出る。ゲストの覚えた結果に混ぜない", async () => {
-    const { app, mail, vipSku, teeSku } = setup();
+    const { sb, app, mail, vipSku, teeSku } = setup();
     // 先にゲストが同じ商品の組を引いて覚えさせる（ゲストは tee だけ）
     const guest = new Browser(app, DOMAIN);
     await guest.post("/cart/add", { sku_id: teeSku, qty: "1" });
@@ -66,12 +67,23 @@ describe("会員だけに見せる商品のカートの画像（0185）", () => 
     await gold.post("/cart/add", { sku_id: vipSku, qty: "1" });
     await gold.post("/cart/add", { sku_id: teeSku, qty: "1" });
     const html = await (await gold.get("/cart")).text();
+    expect(sb.memberImageCalls).toBeGreaterThan(0);
     expect(html).toMatch(/VIP:\[[^\]]*vip\.webp[^\]]*\]/);
     expect(html).toMatch(/TEE:\[[^\]]*tee\.webp[^\]]*\]/);
     const items = (await cartJs(gold)).items;
     expect(items.find((i) => i.product_title === "VIP")!.image).toContain("vip.webp");
     // ゲストは今までどおり（会員の結果を覚えていない）
     expect((await cartJs(guest)).items.map((i) => i.image)).toEqual([expect.stringContaining("tee.webp")]);
+  });
+
+  it("カートに会員だけに見せる商品が無ければ会員の経路を引かない（覚えた結果だけ。DB の往復を増やさない）", async () => {
+    const { sb, app, mail, teeSku } = setup();
+    const silver = new Browser(app, DOMAIN);
+    await memberLogin(silver, mail, "", "silver@example.com");
+    await silver.post("/cart/add", { sku_id: teeSku, qty: "1" });
+    expect((await cartJs(silver)).items[0]!.image).toContain("tee.webp");
+    await silver.get("/cart");
+    expect(sb.memberImageCalls).toBe(0);
   });
 
   it("会員の画像の関数は、セッションが無い・合わない会員には会員だけに見せる商品の画像を返さない", async () => {

@@ -44,4 +44,11 @@ describe.skipIf(!dbAvailable)("会員のカートの画像（0185）", () => {
     const many = Array.from({ length: 101 }, () => crypto.randomUUID());
     expect(await expectDbError(() => images(goldCid, goldSid, many))).toMatch(/too_many_products/);
   });
+
+  it("ほかのショップの商品は返さない。ids が null なら空", async () => {
+    const b = await createShopFixture({ email: "mci-b@example.com", slug: "mci-b", publish: true, stock: 1 });
+    await getPool().query("insert into product_images (shop_id, product_id, storage_key, sort_order) values ($1, $2, 'products/b/x.webp', 0)", [b.shopId, b.productId]);
+    expect(await images(silverCid, silverSid, [b.productId])).toEqual([]);
+    expect(await svc<unknown[]>("select product_member_images($1, $2, 0, $3, null) as r", [a.shopId, silverCid, silverSid])).toEqual([]);
+  });
 });
