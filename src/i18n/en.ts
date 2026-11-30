@@ -1212,6 +1212,7 @@ export const en: Record<MessageKey, string> = {
   "plugins.off": "Off",
   "plugins.enable": "Enable",
   "plugins.configure": "Open settings",
+  "plugins.amazon_pay_ipn_off": "IPN (payment notifications from Amazon Pay) is not accepted, because the deployment variable AMAZON_PAY_IPN_TOPIC_ARNS (or AMAZON_PAY_IPN_TOPIC_ACCOUNTS) is not set. Orders are still confirmed when the customer returns to the shop, but a payment whose customer never returns can only be picked up by IPN. The Worker log shows the TopicArn that arrived (amazon-pay ipn: TopicArn not allowed); set only the ones for the environment this deployment uses (docs/plugins.md).",
   "plugins.smtp_host_ip": "SMTP_HOST is an IP address. With TLS (SMTP_TLS is starttls or on) the server certificate is checked against the host name, so an IP address fails the check and the connection is closed. Enter the mail server's host name (for example, the host name your hosting company gives for SMTP).",
   "plugins.mail_transport": "Mail transport: {name} (choose resend / smtp / sendgrid / ses with the MAIL_TRANSPORT variable; see docs/email.md)",
   "plugins.missing_secrets": "This plugin needs the following secrets:",

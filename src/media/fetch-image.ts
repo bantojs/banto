@@ -15,6 +15,12 @@ import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { classifyHost } from "./address";
 
 const MAX_REDIRECTS = 3;
+/**
+ * 取り込み 1 件の全体の締め切り（リダイレクト・本文の読み込みを含む）。少しずつ流し続ける相手にリクエストや Cron を握らせない
+ * （Node の publicFetch の時間はアイドルの時間なので、それだけでは効かない）
+ */
+export const IMAGE_FETCH_TIMEOUT_MS = 30_000;
+export const ORIGINAL_FETCH_TIMEOUT_MS = 60_000;
 const ALLOWED_PORTS = new Set(["", "80", "443", "8080", "8443"]);
 /** publicFetch が「名前を引いた先が社内のアドレス」で繋がなかったときのエラーの code */
 export const BLOCKED_ADDRESS = "EBANTOBLOCKED";
@@ -44,13 +50,13 @@ function checkUrl(raw: string): URL {
 }
 
 /** 公開の URL を開く（行き先ごとに社内のアドレスでないか確かめながらリダイレクトを追い、状態と申告の種類まで見る） */
-async function openImage(url: string, fetchImpl: typeof fetch): Promise<Response> {
+async function openImage(url: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<Response> {
   let u = checkUrl(url);
   let res: Response | undefined;
   // リダイレクトは自分で追う（公開の URL から社内のアドレスへ飛ばされないように、行き先ごとに確かめる）
   for (let hop = 0; ; hop++) {
     try {
-      res = await fetchImpl(u.toString(), { redirect: "manual", headers: { Accept: "image/*", "User-Agent": "banto-api" } });
+      res = await fetchImpl(u.toString(), { redirect: "manual", signal, headers: { Accept: "image/*", "User-Agent": "banto-api" } });
     } catch (e) {
       // Node の publicFetch が、名前を引いた先が社内のアドレスだったので繋がなかった
       if (e instanceof Error && (e as Error & { code?: string }).code === BLOCKED_ADDRESS) throw new ImageFetchError("image_url host not allowed", "host_not_allowed");
@@ -61,7 +67,13 @@ async function openImage(url: string, fetchImpl: typeof fetch): Promise<Response
     if (!location) break;
     await res.body?.cancel().catch(() => undefined);
     if (hop >= MAX_REDIRECTS) throw new ImageFetchError("image_url redirected too many times", "too_many_redirects");
-    u = checkUrl(new URL(location, u).toString());
+    let next: string;
+    try {
+      next = new URL(location, u).toString();
+    } catch {
+      throw new ImageFetchError("image_url redirected to an invalid URL", "bad_url");
+    }
+    u = checkUrl(next);
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
@@ -120,8 +132,8 @@ async function readCapped(res: Response, maxBytes: number, large: () => Error): 
   return out.buffer;
 }
 
-export async function fetchImage(url: string, fetchImpl: typeof fetch): Promise<{ body: ArrayBuffer; contentType: string; ext: string }> {
-  return readImage(await openImage(url, fetchImpl), MAX_IMAGE_BYTES, "too_large");
+export async function fetchImage(url: string, fetchImpl: typeof fetch, timeoutMs = IMAGE_FETCH_TIMEOUT_MS): Promise<{ body: ArrayBuffer; contentType: string; ext: string }> {
+  return readImage(await openImage(url, fetchImpl, AbortSignal.timeout(timeoutMs)), MAX_IMAGE_BYTES, "too_large");
 }
 
 /** 縮小の前の元の画像（管理画面のブラウザで縮小するために中継する）の上限 */
@@ -131,6 +143,6 @@ export const MAX_ORIGINAL_BYTES = 40 * 1024 * 1024;
  * 5MB を超える画像を、ブラウザで縮小するために元のまま取る（WooCommerce の取り込みの「縮小して取り込む」）。
  * 守りは fetchImage と同じで、上限だけ 40MB（超えれば too_large_original）。保存はしない。
  */
-export async function fetchOriginalImage(url: string, fetchImpl: typeof fetch): Promise<{ body: ArrayBuffer; contentType: string; ext: string }> {
-  return readImage(await openImage(url, fetchImpl), MAX_ORIGINAL_BYTES, "too_large_original");
+export async function fetchOriginalImage(url: string, fetchImpl: typeof fetch, timeoutMs = ORIGINAL_FETCH_TIMEOUT_MS): Promise<{ body: ArrayBuffer; contentType: string; ext: string }> {
+  return readImage(await openImage(url, fetchImpl, AbortSignal.timeout(timeoutMs)), MAX_ORIGINAL_BYTES, "too_large_original");
 }

@@ -1215,6 +1215,7 @@ export const ja = {
   "plugins.off": "無効",
   "plugins.enable": "有効にする",
   "plugins.configure": "設定を開く",
+  "plugins.amazon_pay_ipn_off": "IPN（Amazon Pay からの支払いの通知）を受け付けていません。デプロイの変数 AMAZON_PAY_IPN_TOPIC_ARNS（または AMAZON_PAY_IPN_TOPIC_ACCOUNTS）が無いためです。お客様がお店に戻ったときの確定は動きますが、戻らなかった支払いは IPN でしか拾えません。届いたトピックの ARN は Worker のログ（amazon-pay ipn: TopicArn not allowed）に出るので、このデプロイが使う環境のものだけを入れてください（docs/plugins.md「IPN を受け付ける（トピックの許可）」）。",
   "plugins.smtp_host_ip": "SMTP_HOST が IP アドレスです。TLS（SMTP_TLS が starttls か on）ではサーバーの証明書をホスト名で確かめるので、IP では確認が通らずに接続が切られます。レンタルサーバーのホスト名（例: アカウント名.sakura.ne.jp）を入れてください。",
   "plugins.mail_transport": "メールの送り手: {name}（環境変数 MAIL_TRANSPORT で resend / smtp / sendgrid / ses から選びます。docs/email.md）",
   "plugins.missing_secrets": "このプラグインには Secret の設定が必要です:",

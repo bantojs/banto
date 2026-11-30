@@ -82,7 +82,11 @@ export async function checkLegalUrl(url: string, fetchImpl: typeof fetch): Promi
     if (res.status >= 300 && res.status < 400 && res.status !== 304) {
       const location = res.headers.get("location");
       if (!location || hop >= MAX_REDIRECTS) return false;
-      u = new URL(location, u);
+      try {
+        u = new URL(location, u);
+      } catch {
+        return false; // 壊れた Location（例外を Cron・管理画面へ漏らさない）
+      }
       continue;
     }
     const type = (res.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
