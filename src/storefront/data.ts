@@ -205,6 +205,8 @@ export interface MemberReader {
   pick(slugs: string[]): Promise<unknown>;
   get(slug: string): Promise<unknown>;
   skus(skuIds: string[]): Promise<unknown>;
+  /** 0185: カートの行の商品の画像（product_member_images。会員だけに見せる商品も、合う会員なら） */
+  images(productIds: string[]): Promise<unknown>;
   page(handle: string): Promise<unknown>;
   article(blogId: string, handle: string): Promise<unknown>;
   articles(blogId: string, offset: number, limit: number, tag: string | null, sort?: ArticleOrder, fields?: Record<string, unknown> | null, fieldSort?: FieldSort | null): Promise<unknown>;
@@ -221,6 +223,9 @@ const saleOf = (shop: PublicShop, p: ProductRow, audienceOk: boolean, saleDates:
   const tryonOn = ((shop.settings?.["modules"] ?? {}) as Record<string, unknown>)["store_tryon"] === true;
   return { purchasable: block === null, cartable: cartableOf(block, tryonOn), ...(block ? { purchase_block: block } : {}) };
 };
+
+/** 会員のカートの画像を会員の読み取りの経路で読む（product_member_images） */
+export const MEMBER_CART_IMAGES_MIGRATION = "0185_member_cart_images";
 
 export class StorefrontData {
   constructor(
@@ -451,10 +456,17 @@ export class StorefrontData {
     return (await this.db.rpc<string>("banto_site_plan", {})) === "paid" ? "paid" : "free";
   }
 
-  /** カートの行の商品の画像（item.image）。公開中の商品のもの（RLS）。商品の組ごとに短時間覚える */
+  /**
+   * カートの行の商品の画像（item.image）。ゲストは公開中の商品のもの（RLS）を商品の組ごとに短時間覚える。
+   * 会員は 0185 から会員の読み取りの経路（会員だけに見せる商品も、合う会員なら）。会員の結果は覚えない（ゲストの結果と混ぜない）
+   */
   async cartImages(shop: PublicShop, productIds: readonly string[]): Promise<ProductImageRow[]> {
     const ids = [...new Set(productIds)].sort();
     if (ids.length === 0) return [];
+    if (this.reader && (await this.migratedTo(MEMBER_CART_IMAGES_MIGRATION))) {
+      const r = await this.reader.images(ids);
+      return (Array.isArray(r) ? (r as ProductImageRow[]) : []).sort((a, b) => a.sort_order - b.sort_order);
+    }
     const key = `cart_images:${shop.id}:${ids.join(",")}`;
     const hit = await this.cache.get<ProductImageRow[]>(key);
     if (hit) return hit;

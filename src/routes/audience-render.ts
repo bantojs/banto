@@ -115,6 +115,7 @@ export function memberReader(c: Ctx, shopId: string, member: { cid: string; ep: 
     pick: (slugs) => db.productMemberPick({ ...who, p_slugs: slugs }),
     get: (slug) => db.productMemberGet({ ...who, p_slug: slug }),
     skus: (skuIds) => db.productMemberSkus({ ...who, p_sku_ids: skuIds }),
+    images: (productIds) => db.productMemberImages({ ...who, p_product_ids: productIds }),
     page: (handle) => db.contentMemberRpc("page_member_get", { ...who, p_handle: handle }),
     article: (blogId, handle) => db.contentMemberRpc("article_member_get", { ...who, p_blog_id: blogId, p_handle: handle }),
     // p_sort は 0116 から（sort があるのは 0116 の DB だけ。articleSortFor）

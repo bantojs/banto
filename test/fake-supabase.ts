@@ -1781,6 +1781,16 @@ export class FakeSupabase {
       const ids = (args["p_sku_ids"] ?? []) as string[];
       return json(ids.map((id) => ({ sku_id: id, member_price_jpy: this.memberUnitPrice(id, null).floor })).filter((x) => x.member_price_jpy !== null));
     }
+    if (fn === "product_member_images") {
+      // 0185: 会員の読み取りの経路の画像（見せる商品は product_member_skus と同じ）
+      if (!this.appliedMigrations.includes("0185_member_cart_images")) return json({ code: "PGRST202", message: "Could not find the function public.product_member_images" }, 404);
+      const aud = this.memberAudienceIds(args);
+      const ids = (args["p_product_ids"] ?? []) as string[];
+      if (ids.length > 100) return json({ code: "P0001", message: "too_many_products" }, 400);
+      if (!this.shopPublished(args["p_shop_id"])) return json([]);
+      const open = new Set(this.tables.products.filter((x) => x["shop_id"] === args["p_shop_id"] && ids.includes(String(x["id"])) && x["published"] === true && this.productOpen(x, aud)).map((x) => x["id"]));
+      return json(this.tables.product_images.filter((i) => open.has(i["product_id"])).sort((a, b) => Number(a["sort_order"]) - Number(b["sort_order"])));
+    }
     if (fn === "product_member_get" || fn === "product_member_skus") {
       const aud = this.memberAudienceIds(args);
       const stock = (skuId: unknown) => Math.min(Math.max(Number(this.tables.inventory.find((i) => i["sku_id"] === skuId)?.["available"] ?? 0), 0), 99);
