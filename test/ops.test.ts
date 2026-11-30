@@ -124,6 +124,7 @@ describe("運用: Cron ハートビートと復元", () => {
     sb.tables.order_items.push({ id: "item-2", shop_id: src.id, order_id: "order-9", sku_id: "sku-deleted", qty: 1, unit_price_jpy: 100 });
     sb.tables.customers.push({ id: "user-ghost", shop_id: src.id, email: "ghost@example.com", name: "G", default_address: null, created_at: "" });
     sb.tables.hook_endpoints.push({ id: "ep-1", shop_id: src.id, name: "crm", url: "https://crm.example/hook", events: ["order.paid"], enabled: true, manifest: null, settings: { to: "x" }, created_at: "" });
+    sb.tables.hook_endpoints.push({ id: "ep-2", shop_id: src.id, name: "old-port", url: "https://crm.example:9000/hook", events: ["order.paid"], enabled: true, manifest: null, settings: {}, created_at: "" });
 
     const app = appWith(sb);
     const b = await Browser.loggedIn(app, "o@example.com", "password-123");
@@ -142,7 +143,8 @@ describe("運用: Cron ハートビートと復元", () => {
     // 会員は Supabase Auth と関係なく戻る（0012）
     expect(detail).toContain("customers: 1");
     expect(detail).toContain("customers_skipped: 0");
-    expect(detail).toContain("hook_endpoints: 1");
+    // 80・443・8080・8443 以外のポートの送信先も残す（送らず、一覧で知らせる）
+    expect(detail).toContain("hook_endpoints: 2");
     expect(await (await b.get(loc)).text()).toContain("復元しました。件数: products: 1");
 
     const newProduct = sb.tables.products.find((x) => x["shop_id"] === dst.id)!;

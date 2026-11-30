@@ -117,6 +117,12 @@ export function isPublicIp(ip: string): boolean {
   return v6 !== null && isPublicIPv6(v6);
 }
 
+/**
+ * サーバーから外へ取りに行く・送るときに許すポート（画像の取り込み・hooks の配信・マニフェスト・行動の中継）。
+ * 既定（空）と 80 / 443 / 8080 / 8443 だけ。公開のホストの、ウェブ以外の口（SSH・メール・DB など）を叩かせない
+ */
+export const WEB_PORTS: ReadonlySet<string> = new Set(["", "80", "443", "8080", "8443"]);
+
 /** 社内でしか引けない名前の末尾（RFC 6761 / 6762 / 8375 と、クラウドの内部名） */
 const INTERNAL_SUFFIXES = ["localhost", "local", "internal", "home.arpa", "lan", "intranet", "corp", "localdomain"];
 

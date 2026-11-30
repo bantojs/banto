@@ -28,6 +28,19 @@ describe("hooks の行き先", () => {
     expect(blockedHookTarget("not a url")).toBe(true);
   });
 
+  it("ポートは指定なし・80・443・8080・8443 だけ（公開のホストのウェブ以外の口に送らない）", () => {
+    for (const ok of ["https://plugin.example/hook", "http://plugin.example:80/hook", "https://plugin.example:443/hook", "http://plugin.example:8080/hook", "https://plugin.example:8443/hook"]) {
+      expect(externalHookUrl(ok)).toBe(true);
+      expect(blockedHookTarget(ok)).toBe(false);
+    }
+    for (const ng of ["https://plugin.example:22/hook", "http://plugin.example:25/", "https://plugin.example:6379/", "https://plugin.example:3000/hook", "http://93.184.216.34:9200/"]) {
+      expect(externalHookUrl(ng)).toBe(false);
+      expect(blockedHookTarget(ng)).toBe(true);
+    }
+    // 同梱プラグインの内部 URL は今までどおり
+    expect(blockedHookTarget("https://banto.invalid/plugins/email_resend")).toBe(false);
+  });
+
   it("配信は私設のアドレス・社内の名前の行を送らずに失敗にする", async () => {
     const calls: string[] = [];
     const finished: [string, boolean, number | null, string | null][] = [];
