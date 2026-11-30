@@ -1358,6 +1358,10 @@ export class FakeSupabase {
     // 0184: セール中（通常価格のある SKU を 1 つでも持つ）
     if ("p_sale" in args && !this.appliedMigrations.includes("0184_product_sale_filter")) return json({ code: "PGRST202", message: "Could not find the function public.product_public_list" }, 404);
     const wantSale = args["p_sale"] === true;
+    // 0187: 独自項目（同じ鍵はどれか、鍵どうしはすべて。絞り込みに使う公開の選択肢の項目だけ）
+    if ("p_attrs" in args && !this.appliedMigrations.includes("0187_product_attr_filter")) return json({ code: "PGRST202", message: "Could not find the function public.product_public_list" }, 404);
+    const wantAttrs = (args["p_attrs"] ?? null) as Record<string, string[]> | null;
+    if (wantAttrs && Object.keys(wantAttrs).some((k) => !this.attrFilterKeys(shopId).includes(k))) return json({ code: "22023", message: "invalid_attr_filter" }, 400);
     const wantOptions = (args["p_options"] ?? null) as Record<string, string[]> | null;
     const wantTags = [...new Set([...((args["p_tags"] as string[] | null) ?? []), ...(typeof args["p_tag"] === "string" ? [args["p_tag"]] : [])].map((t) => [...t.trim()].slice(0, 50).join("")).filter(Boolean))];
     if (wantTags.length > 5) return json({ code: "22023", message: "too_many_tags" }, 400);
@@ -1365,7 +1369,7 @@ export class FakeSupabase {
     const priceMax = args["p_price_max"] == null ? null : Number(args["p_price_max"]);
     if ((priceMin !== null && priceMin < 0) || (priceMax !== null && priceMax < 0)) return json({ code: "22023", message: "invalid_price_filter" }, 400);
     const rawQ = typeof args["p_q"] === "string" ? args["p_q"].trim() : "";
-    if (searchTooShort(rawQ) && wantTags.length === 0 && !args["p_category_ids"] && !args["p_brand"] && !wantSale) return json({ code: "22023", message: "q_too_short" }, 400);
+    if (searchTooShort(rawQ) && wantTags.length === 0 && !args["p_category_ids"] && !args["p_brand"] && !wantSale && !wantAttrs) return json({ code: "22023", message: "q_too_short" }, 400);
     const sort = String(args["p_sort"] ?? "new");
     const cats = args["p_category_ids"] as string[] | null;
     const brand = args["p_brand"] as string | null;
@@ -1395,6 +1399,7 @@ export class FakeSupabase {
       .filter((p) => !cats || cats.includes(String(p["category_id"])) || ((p["extra_category_ids"] ?? []) as string[]).some((c) => cats.includes(c)))
       .filter((p) => !brand || p["brand"] === brand)
       .filter((p) => !wantSale || this.hasSale(p["id"]))
+      .filter((p) => !wantAttrs || Object.entries(wantAttrs).every(([k, vals]) => vals.includes(String(((p["attributes"] ?? {}) as Row)[k] ?? ""))))
       .filter((p) => qWords.every((w) => text(p).includes(w)))
       .filter((p) => since === null || Date.parse(String(p["updated_at"])) > since)
       .map((p) => {
@@ -1482,7 +1487,7 @@ export class FakeSupabase {
     return [...m.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : b.count - a.count));
   }
 
-  private productPublicFacets(shopId: string, tagLimit: number): { tags: { tag: string; count: number }[]; categories: Record<string, number>; price_max?: number | null; brands?: { brand: string; count: number }[]; sale?: number } {
+  private productPublicFacets(shopId: string, tagLimit: number): { tags: { tag: string; count: number }[]; categories: Record<string, number>; price_max?: number | null; brands?: { brand: string; count: number }[]; sale?: number; attrs?: { key: string; value: string; count: number }[] } {
     // 0150 から price_max（公開の一覧に出る商品のいちばん高い一覧の価格）
     const withMax = this.appliedMigrations.includes("0150_product_list_filters");
     if (!this.shopPublished(shopId)) return { tags: [], categories: {}, ...(withMax ? { price_max: null } : {}) };
@@ -1508,7 +1513,22 @@ export class FakeSupabase {
       ...(this.appliedMigrations.includes("0162_vendor_facets") ? { brands: this.brandFacets(products.filter((p) => this.productOpen(p, []))) } : {}),
       // 0184 から sale（セール中の公開の商品の数）
       ...(this.appliedMigrations.includes("0184_product_sale_filter") ? { sale: products.filter((p) => this.productOpen(p, []) && this.hasSale(p["id"])).length } : {}),
+      // 0187 から attrs（絞り込みに使う独自項目の鍵 × 値ごとの公開の商品の数）
+      ...(this.appliedMigrations.includes("0187_product_attr_filter") ? { attrs: this.attrFacets(String(shopId), products.filter((p) => this.productOpen(p, []))) } : {}),
     };
+  }
+
+  /** 絞り込みに使う独自項目の鍵（0187 の banto_attr_filter_keys） */
+  private attrFilterKeys(shopId: unknown): string[] {
+    const shop = this.tables.shops.find((x) => x["id"] === shopId);
+    const defs = ((shop?.["settings"] ?? {}) as Row)["product_fields"];
+    return Array.isArray(defs) ? (defs as Row[]).filter((f) => f["type"] === "select" && f["filter"] === true && f["public"] !== false).map((f) => String(f["key"])) : [];
+  }
+  private attrFacets(shopId: string, products: Row[]): { key: string; value: string; count: number }[] {
+    const keys = this.attrFilterKeys(shopId);
+    const counts = new Map<string, number>();
+    for (const p of products) for (const [k, v] of Object.entries((p["attributes"] ?? {}) as Row)) if (keys.includes(k) && typeof v === "string" && v) counts.set(`${k}\u0000${v}`, (counts.get(`${k}\u0000${v}`) ?? 0) + 1);
+    return [...counts].map(([kv, count]) => ({ key: kv.split("\u0000")[0]!, value: kv.split("\u0000")[1]!, count })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : b.count - a.count || (a.value < b.value ? -1 : 1)));
   }
 
   /** セール中（通常価格のある SKU を 1 つでも持つ。0184 の products.has_sale） */

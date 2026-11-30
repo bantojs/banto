@@ -10,7 +10,7 @@
 import { memberNewsHref } from "../../modules/member-news";
 import { productFields } from "../../products/fields";
 import { shopifySortName } from "../../storefront/list-sort";
-import { SALE_PARAM, VENDOR_PARAM, filterNoindex, type ListFilter } from "../../storefront/list-filter";
+import { ATTR_PARAM_PREFIX, SALE_PARAM, VENDOR_PARAM, filterNoindex, type ListFilter } from "../../storefront/list-filter";
 import { articleFieldDefs, fieldValues } from "../../blog/fields";
 import { optionSwatchesOf } from "../../products/option-swatches";
 import { optionNamesOf } from "../../products/option-names";
@@ -413,7 +413,7 @@ export function productPartValues(c: Ctx, s: LiquidScope, detail: ProductDetail,
 export function collectionPartValues(
   c: Ctx,
   s: LiquidScope,
-  p: { page: ProductListPage; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; saleCount?: number; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; q?: string; sort?: ProductSort },
+  p: { page: ProductListPage; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; attrFacets?: OptionFacet[]; saleCount?: number; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; q?: string; sort?: ProductSort },
 ): Record<string, unknown> {
   const u = { shopPath: s.ctx.shopPath, mediaBaseUrl: mediaBaseUrl(c), optionNames: optionNamesOf(s.shop.option_names), optionSwatches: optionSwatchesOf(s.shop.option_swatches), productFields: productFields(s.shop.settings) };
   const products = p.page.items.map((x) => productFromSummary(u, x));
@@ -439,10 +439,10 @@ type VendorFacet = { brand: string; count: number };
  * collection.filters: 0153 が当たっていれば選択肢ごとの list（Shopify の形。値ごとに url_to_add / url_to_remove）、
  * 0150 が当たっていれば価格の price_range。当たる前は空
  */
-function listFilters(shopPath: string, p: { category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; saleCount?: number; q?: string; sort?: ProductSort }) {
+function listFilters(shopPath: string, p: { category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; attrFacets?: OptionFacet[]; saleCount?: number; q?: string; sort?: ProductSort }) {
   const cur = p.filter;
-  const urlWith = (o: { options?: Record<string, string[]>; price?: boolean; vendor?: string | null; sale?: boolean }) =>
-    listUrl(shopPath, { category: p.category?.slug, tags: cur.tags, ...(o.price === false ? {} : { priceMin: cur.priceMin, priceMax: cur.priceMax }), options: o.options ?? cur.options, vendor: o.vendor === undefined ? cur.vendor : o.vendor, sale: o.sale ?? cur.sale, q: p.q, sort: p.sort });
+  const urlWith = (o: { options?: Record<string, string[]>; price?: boolean; vendor?: string | null; sale?: boolean; attrs?: Record<string, string[]> }) =>
+    listUrl(shopPath, { category: p.category?.slug, tags: cur.tags, ...(o.price === false ? {} : { priceMin: cur.priceMin, priceMax: cur.priceMax }), options: o.options ?? cur.options, vendor: o.vendor === undefined ? cur.vendor : o.vendor, sale: o.sale ?? cur.sale, attrs: o.attrs ?? cur.attrs, q: p.q, sort: p.sort });
   const out: unknown[] = [];
   for (const g of p.optionFacets ?? []) {
     const chosen = cur.options?.[g.key] ?? [];
@@ -453,6 +453,28 @@ function listFilters(shopPath: string, p: { category?: CategoryRow; filter: List
       return urlWith({ options: next });
     };
     const param = `filter.v.option.${g.key}`;
+    const values = g.values.map((v) => ({
+      label: v.value,
+      value: v.value,
+      count: v.count,
+      active: chosen.includes(v.value),
+      param_name: param,
+      url_to_add: withValues([...chosen.filter((x) => x !== v.value), v.value]),
+      url_to_remove: withValues(chosen.filter((x) => x !== v.value)),
+    }));
+    out.push({ label: g.label, param_name: param, type: "list", presentation: "text", values, active_values: values.filter((v) => v.active), inactive_values: values.filter((v) => !v.active), url_to_remove: withValues([]) });
+  }
+  // 商品の独自項目（0187）: Shopify の metafield の list と同じ形（param_name は filter.p.m.custom.<鍵>）。選んでいる値が件数に無くても外せるように出す
+  for (const g0 of p.attrFacets ?? []) {
+    const chosen = cur.attrs?.[g0.key] ?? [];
+    const g = { ...g0, values: [...g0.values, ...chosen.filter((v) => !g0.values.some((x) => x.value === v)).map((value) => ({ value, count: 0 }))] };
+    const withValues = (vals: string[]) => {
+      const next = { ...(cur.attrs ?? {}) };
+      if (vals.length > 0) next[g.key] = vals;
+      else delete next[g.key];
+      return urlWith({ attrs: next });
+    };
+    const param = `${ATTR_PARAM_PREFIX}${g.key}`;
     const values = g.values.map((v) => ({
       label: v.value,
       value: v.value,
@@ -497,7 +519,7 @@ export function renderListing(
   c: Ctx,
   s: LiquidScope,
   choice: LiquidChoice,
-  p: { page: ProductListPage; categories: CategoryRow[]; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; saleCount?: number; search?: { q: string; performed: boolean }; top: boolean; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; sort?: ProductSort; path: string },
+  p: { page: ProductListPage; categories: CategoryRow[]; category?: CategoryRow; filter: ListFilter; priceRange?: { max: number | null }; optionFacets?: OptionFacet[]; vendors?: VendorFacet[]; attrFacets?: OptionFacet[]; saleCount?: number; search?: { q: string; performed: boolean }; top: boolean; tags: { tag: string; count: number }[]; link: (cursor: string | null) => string; after?: string; sort?: ProductSort; path: string },
 ): Response | null {
   const tag = p.filter.tags[0];
   const u = { shopPath: s.ctx.shopPath, mediaBaseUrl: mediaBaseUrl(c), optionNames: optionNamesOf(s.shop.option_names), optionSwatches: optionSwatchesOf(s.shop.option_swatches), productFields: productFields(s.shop.settings) };
