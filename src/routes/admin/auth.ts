@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../../app";
 import { DbError } from "../../db/client";
 import { openSession, sealSession, SESSION_COOKIE, SESSION_COOKIE_LEGACY_PATH, SESSION_COOKIE_PATH, SESSION_COOKIE_SECONDS, type SessionData } from "../../auth/session";
-import type { AuthSession } from "../../auth/supabase";
+import { AuthError, type AuthSession } from "../../auth/supabase";
 import { authClient, dbClient, sessionSecret, type AdminContext } from "./context";
 import { appliedMigrations } from "../../db/migration-state";
 import { createPrivilegedDb } from "../../db/privileged";
@@ -47,7 +47,29 @@ export function clearSessionCookie(c: AdminContext): void {
   clearScopedCookie(c, SESSION_COOKIE, { path: SESSION_COOKIE_PATH, legacyPath: SESSION_COOKIE_LEGACY_PATH });
 }
 
-/** Cookie からセッションを復元し、期限が近ければ refresh する。無効なら null */
+/**
+ * refresh が Supabase Auth の一時的な理由（届かない・5xx・429・408）で失敗し、access_token も切れているとき。
+ * Cookie は消さない（ログアウトさせない）。呼び出し側は 500 の画面になり、開き直せばやり直せる
+ */
+export class AdminSessionUnavailable extends Error {
+  constructor(cause: unknown) {
+    super(`admin session refresh is temporarily unavailable: ${cause instanceof Error ? cause.message : String(cause)}`);
+    this.name = "AdminSessionUnavailable";
+  }
+}
+
+/** refresh_token そのものが断られた（失効・使い回しの検知・取り消し）か。それ以外（通信・5xx・429・408）は一時的 */
+function refreshRejected(e: unknown): boolean {
+  return e instanceof AuthError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+}
+
+/**
+ * Cookie からセッションを復元し、期限が近ければ refresh する。無効なら null。
+ * 同じ Cookie の並行するリクエストがそれぞれ refresh しても、Supabase Auth は使い回しの猶予（既定 10 秒）のあいだは
+ * どちらにも有効なセッションを返すので、どちらの Set-Cookie が残っても続く（docs/hardening.md）。
+ * refresh が一時的な理由で失敗したら: access_token がまだ使えればそのまま使い（次のリクエストでもう一度 refresh する）、
+ * 切れていれば AdminSessionUnavailable を投げる（null にしてログアウトさせない）
+ */
 export async function loadSession(c: AdminContext): Promise<SessionData | null> {
   const secret = sessionSecret(c);
   if (!secret) return null;
@@ -57,17 +79,22 @@ export async function loadSession(c: AdminContext): Promise<SessionData | null> 
   if (data.expires_at - now > 60) return data;
   const auth = authClient(c);
   if (!auth) return null;
+  let fresh: SessionData;
   try {
-    const refreshed: SessionData = {
-      ...toSessionData(await auth.refresh(data.refresh_token)),
-      ...(data.epoch !== undefined ? { epoch: data.epoch } : {}),
-      ...(data.mfa ? { mfa: data.mfa } : {}),
-    };
-    await setSessionCookie(c, refreshed);
-    return refreshed;
-  } catch {
-    return null;
+    fresh = toSessionData(await auth.refresh(data.refresh_token));
+  } catch (e) {
+    if (refreshRejected(e)) return null;
+    console.error("[banto] admin session: refresh failed temporarily:", e instanceof Error ? e.message : e);
+    if (data.expires_at - now > 5) return data;
+    throw new AdminSessionUnavailable(e);
   }
+  const refreshed: SessionData = {
+    ...fresh,
+    ...(data.epoch !== undefined ? { epoch: data.epoch } : {}),
+    ...(data.mfa ? { mfa: data.mfa } : {}),
+  };
+  await setSessionCookie(c, refreshed);
+  return refreshed;
 }
 
 /**

@@ -320,3 +320,31 @@ describe("イベントを受け取らない同梱プラグイン（Stripe / KOMO
     expect(sb.tables.hook_deliveries[0]).toMatchObject({ status: "delivered", last_status: 204, last_error: null });
   });
 });
+
+describe("Amazon Pay の IPN のトピックの許可", () => {
+  const page = async (vars: Record<string, string>) => {
+    const sb = new FakeSupabase();
+    const owner = sb.addUser("o@example.com", "password-123", { owner: true });
+    const shop = sb.addShop(owner.id, { slug: "s", name: "S", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c" });
+    const b = await Browser.loggedIn(appWith(sb, vars), "o@example.com", "password-123");
+    return (await b.get(`/admin/shops/${shop.id}/plugins`)).text();
+  };
+
+  it("AMAZON_PAY_IPN_TOPIC_ARNS も ACCOUNTS も無ければ、IPN を受け付けていないと知らせる（設定忘れに気づけるように）", async () => {
+    expect(await page({})).toContain("AMAZON_PAY_IPN_TOPIC_ARNS（または AMAZON_PAY_IPN_TOPIC_ACCOUNTS）が無いため");
+    expect(await page({ AMAZON_PAY_IPN_TOPIC_ARNS: "arn:aws:sns:us-east-1:123456789012:t" })).not.toContain("IPN（Amazon Pay からの支払いの通知）を受け付けていません");
+    expect(await page({ AMAZON_PAY_IPN_TOPIC_ACCOUNTS: "123456789012" })).not.toContain("IPN（Amazon Pay からの支払いの通知）を受け付けていません");
+  });
+});
+
+describe("Amazon Pay の IPN の知らせ（Webhook と同じ読み方）", () => {
+  it("12 桁でないアカウント ID・空白とカンマだけは、許可が無いのと同じに数える", async () => {
+    const sb = new FakeSupabase();
+    const owner = sb.addUser("o@example.com", "password-123", { owner: true });
+    const shop = sb.addShop(owner.id, { slug: "s", name: "S", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c" });
+    for (const vars of [{ AMAZON_PAY_IPN_TOPIC_ACCOUNTS: "12345" }, { AMAZON_PAY_IPN_TOPIC_ARNS: " , " }]) {
+      const b = await Browser.loggedIn(appWith(sb, vars), "o@example.com", "password-123");
+      expect(await (await b.get(`/admin/shops/${shop.id}/plugins`)).text()).toContain("IPN（Amazon Pay からの支払いの通知）を受け付けていません");
+    }
+  });
+});

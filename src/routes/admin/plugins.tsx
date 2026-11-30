@@ -10,6 +10,7 @@ import { owner, param, type AdminContext } from "./context";
 import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
 import { paymentFeesReady } from "./payment-fees";
+import { ipnTopicAllowlist } from "../webhooks/amazon-pay";
 
 /**
  * 同梱プラグイン（/admin/shops/:shopId/plugins）。有効化 = hooks の送信先行（URL は内部マーカー）を作る。
@@ -31,6 +32,9 @@ plugins.get("/:shopId/plugins", requireOwner, async (c: AdminContext) => {
   const rows = await db.from<EndpointRow>("hook_endpoints").select("id,url,enabled", { eq: { shop_id: shopId } });
   const byUrl = new Map(rows.map((r) => [r.url, r]));
   const cfg = c.get("adapters").config;
+  // IPN が受け付けるトピックが 1 つも無いか（Webhook と同じ読み方。12 桁でないアカウント ID・空の値は数えない）
+  const ipnAllow = ipnTopicAllowlist(cfg);
+  const ipnAllowNone = ipnAllow.arns.length === 0 && ipnAllow.accounts.length === 0;
   const base = publicBaseUrl(c);
   // KOMOJU の支払い方法ごとの手数料（0170）の入口。設定の項目 settings を持つ人だけ・0170 の後だけ
   const access = c.get("shopAccess");
@@ -71,6 +75,7 @@ plugins.get("/:shopId/plugins", requireOwner, async (c: AdminContext) => {
             ) : null}
             {p.id === "email_resend" ? <p class="muted">{tf("plugins.mail_transport", { name: mailTransportName(cfg) ?? `${cfg.get("MAIL_TRANSPORT")} (?)` })}</p> : null}
             {p.id === "email_resend" && smtpHostIsIpWithTls(cfg) ? <p class="notice">{t("plugins.smtp_host_ip")}</p> : null}
+            {p.id === "amazon_pay" && ipnAllowNone ? <p class={row?.enabled ? "error" : "notice"}>{t("plugins.amazon_pay_ipn_off")}</p> : null}
             {missing.length > 0 ? (
               <p class="notice">
                 {t("plugins.missing_secrets")} <code>{missing.join(", ")}</code>

@@ -49,6 +49,32 @@ describe("URL からの取得（fetchImage）", () => {
   let handler: (req: Request) => Response = () => new Response("unset", { status: 500 });
   const fetchVia = (u: string) => fetchImage(u, (input, init) => Promise.resolve(handler(new Request(input, init))));
 
+  it("少しずつ流し続ける相手は、全体の締め切りで打ち切る（アイドルの時間だけに頼らない）", async () => {
+    const slow: typeof fetch = (_input, init) => {
+      const signal = init?.signal;
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          ctrl.enqueue(tinyPng());
+          timer = setInterval(() => ctrl.enqueue(new Uint8Array(1)), 10);
+          signal?.addEventListener("abort", () => {
+            clearInterval(timer);
+            ctrl.error(signal.reason);
+          });
+        },
+        cancel() {
+          clearInterval(timer);
+        },
+      });
+      return Promise.resolve(new Response(body, { headers: { "content-type": "image/png" } }));
+    };
+    const started = Date.now();
+    const e = await fetchImage("https://images.example/slow.png", slow, 100).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ImageFetchError);
+    expect((e as ImageFetchError).code).toBe("fetch_failed");
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it("リダイレクト先が社内のアドレスなら取りに行かない。公開の転送先は追う", async () => {
     handler = (req) =>
       req.url.endsWith("evil.png") ? new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data" } })
