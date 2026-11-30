@@ -525,6 +525,7 @@ async function listResponse(c: Ctx, s: ShopScope, o: ListOpts): Promise<Response
       ...(list.priceRange !== undefined ? { priceRange: list.priceRange } : {}),
       optionFacets: list.optionFacets,
       vendors: list.vendors,
+      ...(list.saleCount !== undefined ? { saleCount: list.saleCount } : {}),
       ...(o.q ? { search: { q: o.q, performed: list.searchable } } : {}),
       top: Boolean(o.top),
       tags: facets.tags,
@@ -553,6 +554,8 @@ interface ListingData {
   optionFacets: { key: string; label: string; values: { value: string; count: number }[] }[];
   /** ブランドの絞り込みの候補（0162 の後。ブランドと商品の数、多い順） */
   vendors: { brand: string; count: number }[];
+  /** セール中の公開の商品の数（0184 の後。無ければセール中の欄を出さない） */
+  saleCount?: number;
   q?: string;
   after?: string;
   /** 並べ方（既定の new は持たない） */
@@ -571,16 +574,17 @@ interface ListingData {
 async function listingData(s: ShopScope, q: { categories: CategoryRow[]; category?: CategoryRow; filter: ListFilter; q?: string; after?: string; sort?: ProductSort; top: boolean; count: boolean }): Promise<ListingData | null> {
   const f = q.filter;
   // 3 文字以上の語が無ければ、カテゴリー・タグでも絞っていなければ探さない（インデックスが効かず全件を見るため。0161 の q_too_short）
-  const searchable = !searchTooShort(q.q) || Boolean(f.tags.length > 0 || q.category || f.vendor);
-  const query = { tags: f.tags, ...(f.vendor ? { brand: f.vendor } : {}), ...(f.priceMin !== undefined ? { priceMin: f.priceMin } : {}), ...(f.priceMax !== undefined ? { priceMax: f.priceMax } : {}), ...(f.options ? { options: f.options } : {}), category: q.category?.slug, ...(q.q && searchable ? { q: q.q } : {}), ...(q.sort ? { sort: q.sort } : {}), limit: STORE_PAGE_SIZE };
+  const searchable = !searchTooShort(q.q) || Boolean(f.tags.length > 0 || q.category || f.vendor || f.sale);
+  const query = { tags: f.tags, ...(f.vendor ? { brand: f.vendor } : {}), ...(f.sale ? { sale: true } : {}), ...(f.priceMin !== undefined ? { priceMin: f.priceMin } : {}), ...(f.priceMax !== undefined ? { priceMax: f.priceMax } : {}), ...(f.options ? { options: f.options } : {}), category: q.category?.slug, ...(q.q && searchable ? { q: q.q } : {}), ...(q.sort ? { sort: q.sort } : {}), limit: STORE_PAGE_SIZE };
   const empty: ProductListPage = { items: [], total: 0, totalCapped: false, limit: STORE_PAGE_SIZE, offset: 0, nextOffset: null, nextCursor: null };
   const [page, facets] = await Promise.all([searchable ? s.sf.productPage(s.shop, query, q.categories, { cursor: q.after, ...(q.count ? { count: true } : {}) }) : Promise.resolve(empty), s.sf.productFacets(s.shop, q.categories)]);
   if (!page) return null;
   // 0150 の前は、使えた絞り込み（最初のタグ）だけを選んでいることにする（画面と URL を一覧の中身と合わせる）
   // ブランドは 0058 からの p_brand なので、どの DB でも効く
-  const base: ListFilter = page.filtersIgnored ? { tags: f.tags.slice(0, 1), ...(f.vendor ? { vendor: f.vendor } : {}) } : f;
-  const used: ListFilter = page.optionsIgnored ? { ...base, options: undefined } : base;
-  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, q: q.q };
+  const base: ListFilter = page.filtersIgnored ? { tags: f.tags.slice(0, 1), ...(f.vendor ? { vendor: f.vendor } : {}), ...(f.sale ? { sale: true } : {}) } : f;
+  // 0153・0184 の前は、その絞り込みを選んでいないことにする
+  const used: ListFilter = { ...(page.optionsIgnored ? { ...base, options: undefined } : base), ...(page.saleIgnored ? { sale: undefined } : {}) };
+  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, sale: used.sale, q: q.q };
   // ページ送りは並べ方を保つ。canonical（path）は並べ方を外す（並べ替えただけの同じ一覧を別のページにしない）
   const link = (cursor: string | null) => listUrl(s.ctx.shopPath, { ...cond, sort: q.sort, after: cursor });
   const path = q.top && !q.after ? "" : listUrl("", cond);
@@ -595,6 +599,8 @@ async function listingData(s: ShopScope, q: { categories: CategoryRow[]; categor
     ...(facets.price_max !== undefined ? { priceRange: { max: facets.price_max } } : {}),
     optionFacets: optionFacetsOf(facets.options, (k) => optionLabel(optionNamesOf(s.shop.option_names), k)),
     vendors: facets.brands ?? [],
+    // セール中の商品が 1 つも無ければ、選んでいるとき以外は欄を出さない（既定のテーマ・Liquid の collection.filters で同じ）
+    ...(facets.sale !== undefined && (facets.sale > 0 || used.sale) ? { saleCount: facets.sale } : {}),
     ...(q.q ? { q: q.q } : {}),
     ...(q.after ? { after: q.after } : {}),
     ...(q.sort ? { sort: q.sort } : {}),
@@ -615,6 +621,7 @@ function listProps(s: ShopScope, d: ListingData) {
     ...(d.priceRange ? { priceRange: d.priceRange } : {}),
     ...(d.optionFacets.length > 0 ? { optionFacets: d.optionFacets } : {}),
     ...(d.vendors.length > 0 ? { vendors: d.vendors } : {}),
+    ...(d.saleCount !== undefined ? { saleCount: d.saleCount } : {}),
     ...(d.q ? { q: d.q } : {}),
     ...(d.top ? { top: true } : {}),
     tags: d.facets.tags,
@@ -645,7 +652,7 @@ async function collectionResponse(c: Ctx, s: ShopScope, d: ListingData, o: Rende
     for (const [k, node] of Object.entries(listParts(props))) parts[k] = node === null ? "" : String(node);
     const page: PageRow = { ...layout, title: d.category ? d.category.name : t("store.all_products"), seo_title: null, seo_description: d.category ? categoryMetaDescription(d.category.description) : null, image_url: null };
     // テーマに snippets/part-<部品> があれば、その部品はテーマの見た目で（無ければ既定のまま）
-    const values = collectionPartValues(c, s, { page: d.page, ...(d.category ? { category: d.category } : {}), filter: d.filter, ...(d.priceRange ? { priceRange: d.priceRange } : {}), optionFacets: d.optionFacets, vendors: d.vendors, tags: d.facets.tags, link: d.link, ...(d.after ? { after: d.after } : {}), ...(d.q ? { q: d.q } : {}), ...(d.sort ? { sort: d.sort } : {}) });
+    const values = collectionPartValues(c, s, { page: d.page, ...(d.category ? { category: d.category } : {}), filter: d.filter, ...(d.priceRange ? { priceRange: d.priceRange } : {}), optionFacets: d.optionFacets, vendors: d.vendors, ...(d.saleCount !== undefined ? { saleCount: d.saleCount } : {}), tags: d.facets.tags, link: d.link, ...(d.after ? { after: d.after } : {}), ...(d.q ? { q: d.q } : {}), ...(d.sort ? { sort: d.sort } : {}) });
     const themed = themeLayoutParts(c, s, lt, { body: view.body, names: COLLECTION_PARTS, defaults: only(parts), values, title: page.title, path: d.path, categories: d.categories });
     const res = renderContentPage(c, s, lt, { page, html: `<style>${CURRENT_CSS}</style>` + fillCurrent(doc, themed), categories: d.categories, blocks, cards, ablocks, acards, apps, appCards, path: d.path, lead: true, ...(d.after || d.q || filterNoindex(d.filter) ? { noindex: true } : {}) });
     if (res) return res;

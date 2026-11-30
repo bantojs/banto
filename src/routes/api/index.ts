@@ -13,7 +13,7 @@ import type { AppEnv } from "../../app";
 import { createDbClient } from "../../db/client";
 import { searchTooShort } from "../../storefront/search-words";
 import { PRODUCT_OFFSET_MAX, PRODUCT_SEARCH_OFFSET_MAX, PRODUCT_SORTS, StorefrontData, storefrontCacheTtl, type ProductQuery, type ProductSort } from "../../storefront/data";
-import { LIST_TAGS_MAX, PRICE_GTE_PARAM, PRICE_LTE_PARAM, VENDOR_PARAM, listOptionsOf, listTagsOf, optionsTooMany, priceParamOf, vendorParamOf } from "../../storefront/list-filter";
+import { LIST_TAGS_MAX, PRICE_GTE_PARAM, PRICE_LTE_PARAM, SALE_PARAM, VENDOR_PARAM, saleParamOf, listOptionsOf, listTagsOf, optionsTooMany, priceParamOf, vendorParamOf } from "../../storefront/list-filter";
 import { tagsOf } from "../../products/tags";
 import { categoryPath, categoryTree, type CategoryNode } from "../../products/categories";
 import { cardAttributes, productFields, publicAttributes } from "../../products/fields";
@@ -109,6 +109,7 @@ api.get("/shops/:shop", async (c: Ctx) => {
  * total は最初のページ（cursor も offset も無いとき）だけ、10,000 まで数える（超えたら total_capped: true、2 ページ目からは null）。検索の語があるときの offset は 1,000 まで。
  * tags はショップ全体（絞り込み前）のタグと件数（多い順に 200 件まで）、price_max はいちばん高い一覧の価格（0150 から）、brands はブランドと件数（0162 から）で、連携側の絞り込み UI に使う。
  * ブランドは brand か filter.p.vendor（お店の画面と同じ名前）。
+ * セール中（通常価格のある SKU を 1 つでも持つ商品）だけは sale=1 か filter.v.sale=1（0184 から。当たる前は 409 migration_required）。sale はセール中の商品の数。
  */
 api.get("/shops/:shop/products", async (c: Ctx) => {
   const d = data(c);
@@ -120,7 +121,7 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
   const cursor = c.req.query("cursor") || undefined;
   if ((query.offset ?? 0) > (query.q ? PRODUCT_SEARCH_OFFSET_MAX : PRODUCT_OFFSET_MAX)) return c.json({ error: "invalid_request", field: "offset" }, 400);
   // 3 文字以上の語が無ければタグ・カテゴリー・ブランドで絞っているときだけ（banto_product_list と同じ。全件を見る検索をさせない）
-  if (searchTooShort(query.q) && !query.tags?.length && !query.category && !query.brand) return c.json({ error: "invalid_request", field: "q", reason: "too_short" }, 400);
+  if (searchTooShort(query.q) && !query.tags?.length && !query.category && !query.brand && !query.sale) return c.json({ error: "invalid_request", field: "q", reason: "too_short" }, 400);
   const categories = await d.sf.listCategories(shop);
   // 会員トークンの会員には会員限定の商品も（0098）
   const sf = await apiViewerData(c, d.sf, shop);
@@ -130,7 +131,7 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
   const [page, facets] = await Promise.all([sf.productPage(shop, query, categories, { cursor, count: first }), d.sf.productFacets(shop, categories)]);
   if (!page) return c.json({ error: "invalid_request", field: "cursor" }, 400);
   // タグ 2 つ以上・価格は 0150 から（黙って絞らずに返さない）
-  if (page.filtersIgnored || page.optionsIgnored) return c.json({ error: "migration_required" }, 409);
+  if (page.filtersIgnored || page.optionsIgnored || page.saleIgnored) return c.json({ error: "migration_required" }, 409);
   const catById = new Map(categories.map((x) => [x.id, x]));
   const cardFields = productFields(shop.settings).filter((f) => f.card);
   return c.json({
@@ -167,6 +168,8 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
     ...(facets.options !== undefined ? { options: facets.options } : {}),
     // ブランドごとの公開の商品の数（多い順に 100 まで。0162 から）
     ...(facets.brands !== undefined ? { brands: facets.brands } : {}),
+    // セール中の公開の商品の数（0184 から）
+    ...(facets.sale !== undefined ? { sale: facets.sale } : {}),
   });
 });
 
@@ -196,6 +199,12 @@ function productQuery(c: Ctx): ProductQuery | string {
   if (!vendor && (all[VENDOR_PARAM] ?? []).some((v) => v.trim() !== "")) return VENDOR_PARAM;
   const brand = c.req.query("brand") || vendor;
   if (brand) out.brand = brand;
+  // セール中（sale か、お店の画面と同じ filter.v.sale）。1・true・on で絞る、0・false は絞らない、ほかの値は 400
+  for (const name of ["sale", SALE_PARAM]) {
+    const vals = (all[name] ?? []).map((v) => v.trim().toLowerCase()).filter((v) => v !== "");
+    if (vals.some((v) => !["1", "true", "on", "0", "false", "off"].includes(v))) return name;
+    if (saleParamOf(vals)) out.sale = true;
+  }
   const q = c.req.query("q")?.trim();
   // 100 文字（コードポイント）で切る（絵文字を半分に割らない。お店の画面・src/storefront/search-words.ts と同じ数え方）
   if (q) out.q = [...q].slice(0, 100).join("");

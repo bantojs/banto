@@ -104,6 +104,7 @@ export function productsLabel(b: ProductBlock): string {
   const parts = [
     b.category ? tf("pages.products_label_category", { v: b.category }) : t("pages.products_all"),
     ...(b.tag ? [tf("pages.products_label_tag", { v: b.tag })] : []),
+    ...(b.sale ? [t("pages.products_label_sale")] : []),
     tf("pages.products_label_limit", { n: b.limit }),
     t(`pages.layout_${b.layout}` as MessageKey),
     t(`pages.sort_${b.sort}` as MessageKey),
@@ -675,6 +676,7 @@ export function ContentForm(props: { kind: EditorKind; shop: ShopRow; action: st
     "data-t-products-items": t("pages.products_label_items"),
     "data-t-products-slugs": t("pages.products_label_slugs"),
     "data-t-products-related": t("pages.products_label_related"),
+    "data-t-products-sale": t("pages.products_label_sale"),
     "data-t-ph": t("pages.block_placeholder"),
     "data-t-search": t("pages.block_search"),
     "data-t-more": t("pages.block_more"),
@@ -1071,6 +1073,10 @@ export function ContentForm(props: { kind: EditorKind; shop: ShopRow; action: st
           ) : (
             <input id="bp-tag" name="tag" maxlength={50} />
           )}
+          {/* セール中の商品だけ（0184。カテゴリー・タグと組み合わせる） */}
+          <label>
+            <input type="checkbox" name="sale" value="1" /> {t("pages.products_sale")}
+          </label>
           <label for="bp-limit">{tf("pages.products_limit", { max: PRODUCT_BLOCK_LIMIT_MAX })}</label>
           <input id="bp-limit" name="limit" type="number" min={1} max={PRODUCT_BLOCK_LIMIT_MAX} value={String(PRODUCT_BLOCK_LIMIT_DEFAULT)} style="width:6rem" />
           <label for="bp-layout">{t("pages.products_layout")}</label>
@@ -1354,7 +1360,10 @@ export function mountEditorEndpoints(app: Hono<AppEnv>, scope: (c: AdminContext)
   const tag = (q.tag ?? "").trim().slice(0, 50);
   const category = /^[a-z0-9][a-z0-9-]{0,62}$/.test(q.category ?? "") ? q.category! : "";
   const categories = category ? await owner(c).db.from<CategoryRow>("categories").select("*", { eq: { shop_id: shop.id } }) : [];
-  const r = await sf.productPage(toPublicShop(shop), { ...(category ? { category } : {}), ...(tag ? { tag } : {}), sort, limit }, categories, { count: true });
+  const sale = q.sale === "1";
+  const r = await sf.productPage(toPublicShop(shop), { ...(category ? { category } : {}), ...(tag ? { tag } : {}), ...(sale ? { sale: true } : {}), sort, limit }, categories, { count: true });
+  // セール中のブロックは 0184 の前はお店の画面で何も並べないので、見本も 0 件
+  if (r?.saleIgnored) return c.json({ total: 0, items: [] });
   const items = (r?.items ?? []).slice(0, 6).map((x) => ({ name: x.product.name, image: x.image ? responsiveImage(mediaBaseUrl(c), x.image).src : null }));
   return c.json({ total: Math.min(r?.total ?? items.length, limit), items });
 });
