@@ -143,15 +143,46 @@ describe("Webhook の照合（0029）", () => {
     try {
       expect((await stripe.deliver(app, BASE, ev, WEBHOOK_SECRET)).status).toBe(500);
     } finally {
-      externalHosts.clear();
+      externalHosts.delete(`${sb.url}/rest/v1/rpc/record_webhook_event`);
     }
     expect(sb.tables.orders).toHaveLength(1);
     // 運営者が接続先を変えた後に、前のアカウントからの再送が届く
     sb.tables.shops[0]!["stripe_account_id"] = "acct_new";
     const again = await stripe.deliver(app, BASE, { ...ev, account: "acct_connected" }, WEBHOOK_SECRET);
-    expect(await again.json()).toMatchObject({ ignored: "wrong_account", confirmed: true });
+    expect(await again.json()).toMatchObject({ ignored: "wrong_account", outcome: "confirmed" });
     expect(stripe.refunds).toHaveLength(0);
     expect(sb.tables.orders).toHaveLength(1);
+  });
+
+  it("Stripe Connect: このショップの予約ではない支払い（同じアカウントでほかのソフトが作った Checkout など）は返金しない", async () => {
+    const { sb, stripe, sku, app, b } = setup();
+    await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
+    await checkout(b, "/my-shop");
+    const [sessionId] = [...stripe.sessions.keys()];
+    const base = stripe.event(sessionId!, "checkout.session.completed");
+    const obj = base.data.object as unknown as Record<string, unknown>;
+    for (const metadata of [
+      { reservation_id: "00000000-0000-4000-8000-000000000000", shop_id: sb.tables.shops[0]!["id"] },
+      { reservation_id: sb.tables.reservations[0]!["id"], shop_id: "00000000-0000-4000-8000-000000000001" },
+    ]) {
+      const ev = { ...base, id: `evt_other_${String(metadata.reservation_id)}`, account: "acct_other", data: { object: { ...obj, metadata, client_reference_id: null } } };
+      const wh = await stripe.deliver(app, BASE, ev as typeof base, WEBHOOK_SECRET);
+      expect(wh.status).toBe(200);
+      expect(await wh.json()).toMatchObject({ ignored: "wrong_account", outcome: "no_reservation" });
+    }
+    // ID が uuid の形でない（PostgREST が 400 を返す）ときも Banto の予約ではない。再送させずに記録する
+    const bad = `${sb.url}/rest/v1/reservations?`;
+    let hit = 0;
+    externalHosts.set(bad, () => (hit++, new Response(JSON.stringify({ code: "22P02", message: "invalid input syntax for type uuid" }), { status: 400 })));
+    try {
+      const ev = { ...base, id: "evt_other_bad", account: "acct_other", data: { object: { ...obj, metadata: { reservation_id: "order-123", shop_id: "shop-abc" }, client_reference_id: null } } };
+      expect(await (await stripe.deliver(app, BASE, ev as typeof base, WEBHOOK_SECRET)).json()).toMatchObject({ ignored: "wrong_account", outcome: "no_reservation" });
+    } finally {
+      externalHosts.delete(bad);
+    }
+    expect(hit).toBe(1);
+    expect(stripe.refunds).toHaveLength(0);
+    expect(sb.tables.reservations[0]!["status"]).toBe("pending");
   });
 
   it("Stripe Connect: 別のアカウントの支払いを返金できなければ記録せず 500（再送させる）。未払い・期限切れは返金しない", async () => {

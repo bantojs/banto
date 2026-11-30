@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";
 import { webhookBody } from "./body";
-import { createPrivilegedDb, type OrderInput } from "../../db/privileged";
+import { PrivilegedRpcError, createPrivilegedDb, type OrderInput, type PrivilegedDb } from "../../db/privileged";
 import { confirmFromWebhook } from "../../payments/webhook-confirm";
 import { createStripeClient, verifyStripeSignature, type CheckoutSession, type StripeEvent } from "../../payments/stripe";
 import type { Ctx } from "../common";
@@ -88,29 +88,14 @@ stripeWebhook.post("/", async (c: Ctx) => {
   if (typeof event.account === "string") {
     const expected = await db.shopStripeAccount(shopId);
     if (expected !== event.account) {
-      // 運営者が決済の途中で接続先を変えた・外したときに起きる。確定はしない（別の接続済みアカウントの支払いで、このショップの予約を
-      // 注文にさせない）。支払い済みなら、その支払いを支払われたアカウントで返金する（支払い済み・注文なし・返金なしにしない）。
-      // 返金は支払われたアカウントのお金を戻すだけなので、どのアカウントからでも害は無い。返金できなければ 500 で Stripe に再送させる
-      let paid = CONFIRM_EVENTS.has(event.type) && session.payment_status === "paid";
-      if (paid) {
-        // この支払いですでに確定した予約（接続先を変える前に確定し、記録の前に落ちた再送）なら返金しない（注文が残っているのに返金しない）
-        const done = await db.reservationPayment(reservationId, shopId);
-        const refs = [session.payment_intent, session.id].filter((x): x is string => typeof x === "string");
-        if (done.paymentRef !== null && refs.includes(done.paymentRef)) {
-          console.error(`[banto] stripe webhook ${event.id}: reservation ${reservationId} is already confirmed by this payment (account ${event.account}); recorded without refund`);
-          await db.recordWebhookEvent("stripe", event.id);
-          return c.json({ received: true, ignored: "wrong_account", confirmed: true });
-        }
-      }
-      console.error(`[banto] stripe webhook ${event.id}: event from account ${event.account} but shop ${shopId} is connected to ${expected ?? "none"}; not confirmed${paid ? ", refunding the payment" : ""}`);
-      if (paid) {
-        const secretKey = cfg.get("STRIPE_SECRET_KEY");
-        const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : null;
-        if (!secretKey || !paymentIntent) throw new Error(`stripe webhook ${event.id}: cannot refund ${session.id} (secret key or payment_intent missing); not recording so Stripe retries`);
-        await createStripeClient({ secretKey, context: cfg.get("STRIPE_CONTEXT"), fetch: c.get("deps").fetch }).refundPaymentIntent(event.account, paymentIntent, `refund-${event.id}`);
-      }
+      // 運営者が決済の途中で接続先を変えたときに起きる。確定はしない（別の接続済みアカウントの支払いで、このショップの予約を
+      // 注文にさせない）。このショップの予約への支払い済みの通知なら、その支払いを支払われたアカウントで返金する（支払い済み・注文なし・
+      // 返金なしにしない）。予約の無い支払い（同じアカウントでほかのソフトが作った Checkout など）には触らない。
+      // 予約の状態は変えない。返金できなければ 500 で Stripe に再送させる
+      const refunded = CONFIRM_EVENTS.has(event.type) && session.payment_status === "paid" ? await refundForeignPayment(c, db, event, session, reservationId, shopId) : undefined;
+      console.error(`[banto] stripe webhook ${event.id}: event from account ${event.account} but shop ${shopId} is connected to ${expected ?? "none"}; not confirmed (${refunded ?? "not paid"})`);
       await db.recordWebhookEvent("stripe", event.id);
-      return c.json({ received: true, ignored: "wrong_account", ...(paid ? { refunded: true } : {}) });
+      return c.json({ received: true, ignored: "wrong_account", ...(refunded === "refunded" ? { refunded: true } : refunded ? { outcome: refunded } : {}) });
     }
   }
 
@@ -141,3 +126,31 @@ stripeWebhook.post("/", async (c: Ctx) => {
   const order = orderInputFromSession(session, typeof event.account === "string" ? event.account : PLATFORM_PAYMENT_ACCOUNT);
   return c.json(await confirmFromWebhook({ db, provider: "stripe", eventId: event.id, reservationId, shopId, order, refund }));
 });
+
+/**
+ * ショップの接続先と違うアカウントで支払われた、このショップの予約への支払いを返金する（確定はしない）。
+ * 予約の状態は変えない（別の接続済みアカウントの通知で、このショップの生きている予約を返金済みにさせない）。
+ * 戻り値: refunded（返金した）/ no_reservation（このショップの予約ではない。触らない）/ confirmed（この支払いで確定済み。返金しない）/
+ * refunded_elsewhere（予約はすでに返金すると決めてある。同じ支払いを二重に返さない）
+ */
+async function refundForeignPayment(c: Ctx, db: PrivilegedDb, event: StripeEvent, session: CheckoutSession, reservationId: string, shopId: string): Promise<"refunded" | "no_reservation" | "confirmed" | "refunded_elsewhere"> {
+  let done: Awaited<ReturnType<PrivilegedDb["reservationPayment"]>>;
+  try {
+    done = await db.reservationPayment(reservationId, shopId);
+  } catch (e) {
+    // ID の形が違う（PostgREST が uuid として読めず 400）なら Banto の予約ではない。それ以外の失敗は 500 で再送させる
+    if (e instanceof PrivilegedRpcError && e.status === 400) return "no_reservation";
+    throw e;
+  }
+  if (done.status === null) return "no_reservation";
+  // この支払いで確定した（接続先を変える前に確定し、記録の前に落ちた再送）なら返金しない。別の支払いで確定済みなら、これは 2 回目なので返す
+  const refs = [session.payment_intent, session.id].filter((x): x is string => typeof x === "string");
+  if (done.paymentRef !== null && refs.includes(done.paymentRef)) return "confirmed";
+  if (done.status === "refunded") return "refunded_elsewhere";
+  const cfg = c.get("adapters").config;
+  const secretKey = cfg.get("STRIPE_SECRET_KEY");
+  const paymentIntent = typeof session.payment_intent === "string" ? session.payment_intent : null;
+  if (!secretKey || !paymentIntent) throw new Error(`stripe webhook ${event.id}: cannot refund ${session.id} (secret key or payment_intent missing); not recording so Stripe retries`);
+  await createStripeClient({ secretKey, context: cfg.get("STRIPE_CONTEXT"), fetch: c.get("deps").fetch }).refundPaymentIntent(event.account ?? null, paymentIntent, `refund-${event.id}`);
+  return "refunded";
+}
