@@ -34,6 +34,7 @@ export const AUDIT_ACTIONS = [
   "hook_endpoint.created",
   "hook_endpoint.changed",
   "hook_endpoint.deleted",
+  "hook_delivery.retried",
   "blog.deleted",
   "shop.page_layouts_changed",
   "org.store_fields_changed",

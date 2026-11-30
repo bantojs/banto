@@ -1924,6 +1924,24 @@ export class FakeSupabase {
       e["storefront_events"] = args["p_grant"] ? FakeSupabase.relayEffective(requested, args["p_grant"] as Row) : null;
       return json(e["storefront_events"]);
     }
+    if (fn === "hook_deliveries_retry") {
+      // 0186: 本物は test/db/hook-retry.test.ts
+      if (!this.appliedMigrations.includes("0186_hook_delivery_retry")) return json({ code: "PGRST202", message: "Could not find the function public.hook_deliveries_retry" }, 404);
+      const shopId = String(args["p_shop_id"]);
+      if (!uid || !(this.ownedShopIds(uid).has(shopId) || this.memberPerms(uid, shopId).includes("integrations"))) return json({ code: "42501", message: "not_permitted" }, 403);
+      const ep = this.tables.hook_endpoints.find((e) => e["id"] === args["p_endpoint_id"] && e["shop_id"] === shopId);
+      if (!ep) return json({ code: "P0002", message: "not_found" }, 400);
+      if (ep["enabled"] !== true) return json({ code: "22023", message: "endpoint_disabled" }, 400);
+      const ids = args["p_ids"] as string[] | null;
+      if (ids && ids.length > 100) return json({ code: "22023", message: "too_many_deliveries" }, 400);
+      const failed = this.tables.hook_deliveries
+        .filter((d) => d["shop_id"] === shopId && d["endpoint_id"] === ep["id"] && d["status"] === "failed" && (!ids || ids.includes(String(d["id"]))))
+        .sort((a, b) => String(b["created_at"]).localeCompare(String(a["created_at"])));
+      const fellBack = (id: unknown) => this.tables.hook_deliveries.some((f) => (f["payload"] as Row | undefined)?.["fallback_of"] === String(id));
+      const target = failed.filter((d) => !fellBack(d["id"])).slice(0, 100);
+      for (const d of target) Object.assign(d, { status: "pending", attempts: 0, next_attempt_at: this.now() });
+      return json({ retried: target.length, skipped: Math.max(Math.min(failed.length, 100) - target.length, 0) });
+    }
     if (fn === "order_annotate") {
       // 0106: 本物は test/db/order-tags.test.ts
       const shopId = String(args["p_shop_id"]);
