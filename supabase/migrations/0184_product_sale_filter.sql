@@ -49,9 +49,11 @@ begin
 end;
 $$;
 
--- 今の商品を数える
+-- 今の商品を数える（印を足すだけなので更新日時は進めない。0058 の一覧の価格の書き込みと同じ。updated_since の同期で全部を送り直させない）
+alter table products disable trigger products_updated_at;
 update products p set has_sale = true
  where not p.has_sale and exists (select 1 from skus k where k.product_id = p.id and k.compare_at_price_jpy is not null);
+alter table products enable trigger products_updated_at;
 
 create index if not exists products_list_sale on products (shop_id) where published and has_sale;
 

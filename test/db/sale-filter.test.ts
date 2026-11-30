@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { asAnon, asUser, closePool, createShopFixture, dbAvailable, getPool, resetDatabase, type Fixture } from "./harness";
+import { asAnon, asService, asUser, closePool, createShopFixture, dbAvailable, getPool, resetDatabase, type Fixture } from "./harness";
 
 /**
  * 0184: セール中の商品（通常価格のある SKU を 1 つでも持つ）。products.has_sale は SKU の文単位のトリガーが保ち、
@@ -69,5 +69,26 @@ describe.skipIf(!dbAvailable)("セール中の絞り込み（0184）", () => {
     await getPool().query("update products set audience_id = $1, audience_mode = 'hide' where id = $2", [aud, v]);
     expect(await saleCount()).toBe(before - 1);
     expect((await saleList()).items.map((x) => x.slug)).not.toContain("v-vip-sale");
+  });
+
+  it("SKU を別の商品へ付け替えると両方を引き直す", async () => {
+    const from = await product("m-from");
+    const to = await product("m-to");
+    const k = await sku(from, "M-1", 1000, 2000);
+    await sku(to, "M-2", 1500, null);
+    expect([await hasSale(from), await hasSale(to)]).toEqual([true, false]);
+    await getPool().query("update skus set product_id = $1 where id = $2", [to, k]);
+    expect([await hasSale(from), await hasSale(to)]).toEqual([false, true]);
+  });
+
+  it("会員の一覧（product_member_list）も p_sale で絞り、会員の条件の商品も含める", async () => {
+    const aud = (await getPool().query<{ id: string }>("select id from audiences where shop_id = $1 and name = 'vip'", [f.shopId])).rows[0]!.id;
+    expect(aud).toBeTruthy();
+    const cid = (await getPool().query<{ id: string }>("insert into customers (shop_id, email) values ($1, 'sale-m@example.com') returning id", [f.shopId])).rows[0]!.id;
+    const sid = await asService(async (c) => (await c.query<{ r: string }>("select member_session_start($1, $2, 0, 'web', 'x', 3600) as r", [f.shopId, cid])).rows[0]!.r);
+    const r = await asService(async (c) => (await c.query<{ r: { items: { slug: string }[] } }>("select product_member_list(p_shop_id => $1, p_customer_id => $2, p_epoch => 0, p_session_id => $3, p_sale => true, p_limit => 100) as r", [f.shopId, cid, sid])).rows[0]!.r);
+    const slugs = r.items.map((x) => x.slug);
+    expect(slugs).toContain("v-vip-sale");
+    expect(slugs).not.toContain("a-sale");
   });
 });

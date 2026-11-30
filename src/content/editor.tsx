@@ -1362,6 +1362,8 @@ export function mountEditorEndpoints(app: Hono<AppEnv>, scope: (c: AdminContext)
   const categories = category ? await owner(c).db.from<CategoryRow>("categories").select("*", { eq: { shop_id: shop.id } }) : [];
   const sale = q.sale === "1";
   const r = await sf.productPage(toPublicShop(shop), { ...(category ? { category } : {}), ...(tag ? { tag } : {}), ...(sale ? { sale: true } : {}), sort, limit }, categories, { count: true });
+  // セール中のブロックは 0184 の前はお店の画面で何も並べないので、見本も 0 件
+  if (r?.saleIgnored) return c.json({ total: 0, items: [] });
   const items = (r?.items ?? []).slice(0, 6).map((x) => ({ name: x.product.name, image: x.image ? responsiveImage(mediaBaseUrl(c), x.image).src : null }));
   return c.json({ total: Math.min(r?.total ?? items.length, limit), items });
 });

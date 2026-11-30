@@ -5,6 +5,9 @@ import { LIST_SALE_MIGRATION, listFilterOf, saleParamOf } from "../src/storefron
 import { productsUrl } from "../src/storefront/urls";
 import { parseProductsLine, productsLine } from "../src/pages/blocks";
 import { forgetThemes } from "../src/themes/liquid/cache";
+import { markdownToHtml } from "../src/pages/markdown";
+import { pageEditorClient } from "../src/content/editor-client";
+import { PAGE_BLOCKS_SCRIPT } from "../src/content/blocks-script";
 
 /** 一覧のセール中の絞り込み（?filter.v.sale=1、0184）。DB の判定は test/db/sale-filter.test.ts */
 
@@ -60,6 +63,24 @@ describe("読み取りと URL", () => {
   });
 });
 
+describe("見たままの編集", () => {
+  it("書式 → 編集の HTML（data-sale）→ 書式で sale=1 が残る", () => {
+    const html = markdownToHtml("::: products sale=1 tag=夏 limit=4", { mediaBase: "https://m.example" });
+    expect(html).toContain('data-sale="1"');
+    type N = { nodeType: number; nodeName: string; childNodes: N[]; textContent: string; getAttribute?: (k: string) => string | null };
+    const attrs = Object.fromEntries([...html.matchAll(/(data-[a-z-]+)="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+    const box: N = { nodeType: 1, nodeName: "DIV", childNodes: [], textContent: "", getAttribute: (k) => attrs[k] ?? null };
+    const root: N = { nodeType: 1, nodeName: "DIV", childNodes: [box], textContent: "", getAttribute: () => null };
+    expect(pageEditorClient().toMarkdown(root as never)).toBe("::: products tag=夏 sale=1 limit=4 layout=grid sort=new");
+  });
+
+  it("商品のブロックの設定（dlgData）がセール中のチェックを読む（記事のブロックの設定には無い）", () => {
+    const dlg = /function dlgData\(\)\{[^\n]*\}/.exec(PAGE_BLOCKS_SCRIPT)?.[0] ?? "";
+    expect(dlg).toContain("sale:!!(f.elements.sale&&f.elements.sale.checked)");
+    expect(PAGE_BLOCKS_SCRIPT.match(/sale:!!\(f\.elements\.sale/g)).toHaveLength(1);
+  });
+});
+
 describe("お店の画面", () => {
   it("セール中の札（件数つき）。押すとセール中だけ、もう一度押すと外す。タグ・価格の絞り込みと組み合わせる", async () => {
     const s = setup();
@@ -82,6 +103,20 @@ describe("お店の画面", () => {
     s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== LIST_SALE_MIGRATION);
     const html = await (await new Browser(s.app, BASE).get("/my-shop/products?filter.v.sale=1")).text();
     expect(html).toContain("CAP");
+    expect(html).not.toContain("sale-filter");
+  });
+
+  it("0184 の前に短い検索の語とセール中を送っても落ちない（公開 API は 409）", async () => {
+    const s = setup();
+    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== LIST_SALE_MIGRATION);
+    expect((await new Browser(s.app, BASE).get("/my-shop/products?filter.v.sale=1&q=ca")).status).toBe(200);
+    expect((await api(s.app, "?sale=1&q=ca")).status).toBe(409);
+  });
+
+  it("セール中の商品が無いショップには札を出さない（Liquid の collection.filters にも出さない）", async () => {
+    const s = setup();
+    for (const k of s.sb.tables.skus) k["compare_at_price_jpy"] = null;
+    const html = await (await new Browser(s.app, BASE).get("/my-shop/products")).text();
     expect(html).not.toContain("sale-filter");
   });
 

@@ -599,7 +599,8 @@ async function listingData(s: ShopScope, q: { categories: CategoryRow[]; categor
     ...(facets.price_max !== undefined ? { priceRange: { max: facets.price_max } } : {}),
     optionFacets: optionFacetsOf(facets.options, (k) => optionLabel(optionNamesOf(s.shop.option_names), k)),
     vendors: facets.brands ?? [],
-    ...(facets.sale !== undefined ? { saleCount: facets.sale } : {}),
+    // セール中の商品が 1 つも無ければ、選んでいるとき以外は欄を出さない（既定のテーマ・Liquid の collection.filters で同じ）
+    ...(facets.sale !== undefined && (facets.sale > 0 || used.sale) ? { saleCount: facets.sale } : {}),
     ...(q.q ? { q: q.q } : {}),
     ...(q.after ? { after: q.after } : {}),
     ...(q.sort ? { sort: q.sort } : {}),
@@ -620,8 +621,7 @@ function listProps(s: ShopScope, d: ListingData) {
     ...(d.priceRange ? { priceRange: d.priceRange } : {}),
     ...(d.optionFacets.length > 0 ? { optionFacets: d.optionFacets } : {}),
     ...(d.vendors.length > 0 ? { vendors: d.vendors } : {}),
-    // セール中の商品が 1 つも無ければ、選んでいるとき以外は欄を出さない
-    ...(d.saleCount !== undefined && (d.saleCount > 0 || d.filter.sale) ? { saleCount: d.saleCount } : {}),
+    ...(d.saleCount !== undefined ? { saleCount: d.saleCount } : {}),
     ...(d.q ? { q: d.q } : {}),
     ...(d.top ? { top: true } : {}),
     tags: d.facets.tags,

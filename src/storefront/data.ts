@@ -3,7 +3,7 @@
  * ショップ行と商品一覧は CacheAdapter で短時間キャッシュする（在庫は常に最新を読む）。
  */
 import { publicShipping } from "../commerce/shipping";
-import { searchQueryForDb } from "./search-words";
+import { searchQueryForDb, searchTooShort } from "./search-words";
 import { LIST_FILTERS_MIGRATION, LIST_OPTIONS_MIGRATION, LIST_SALE_MIGRATION } from "./list-filter";
 import type { CareView } from "../care-labels/care";
 import type { CacheAdapter } from "../adapters/types";
@@ -338,6 +338,10 @@ export class StorefrontData {
     const filters = wants && (optionsOk || (await this.migratedTo(LIST_FILTERS_MIGRATION)));
     // セール中は 0184 から（当たる前は絞らずに描き、公開 API は 409）。0184 の引数は 0153 の上に足した
     const saleOk = Boolean(query.sale) && (await this.migratedTo(LIST_SALE_MIGRATION));
+    // 0184 の前は、セール中で絞ったことにして短い検索の語を DB に渡さない（DB は q_too_short で断る）。絞らない一覧の空のページで返す
+    if (query.sale && !saleOk && searchTooShort(query.q) && !(query.tags?.length || query.tag || query.category || query.brand)) {
+      return { items: [], total: 0, totalCapped: false, limit, offset, nextOffset: null, nextCursor: null, saleIgnored: true };
+    }
     const args = {
       p_shop_id: shop.id,
       p_sort: sort,
