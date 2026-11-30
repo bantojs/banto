@@ -1162,6 +1162,7 @@ export const en: Record<MessageKey, string> = {
   "hooks.manifest_failed": "Could not fetch the manifest.",
   "hooks.url_locked": "The endpoint of a connected plugin cannot be changed (disconnect and connect again instead).",
   "hooks.blocked_target": "Cannot deliver to this URL (internal address, or a port other than 80, 443, 8080 or 8443). Fix the URL",
+  "hooks.blocked_target_connected": "Cannot deliver to this URL (internal address, or a port other than 80, 443, 8080 or 8443). A connected plugin's URL cannot be changed: have the plugin listen on 443 or similar, then disconnect and connect it again. Disconnecting also deletes this integration's token, plugin data (such as reviews), dialogs and member news, so ask the plugin to send them again.",
   "hooks.invalid_url": "The URL must start with http(s)://, point to a public address, and use no port or port 80, 443, 8080 or 8443.",
   "hooks.deleted": "Endpoint deleted.",
   "hooks.delete": "Delete endpoint",

@@ -106,6 +106,7 @@ describe("連携の URL のポート", () => {
     sb.tables.hook_endpoints.push({ id: "ep-port", shop_id: shop.id, name: "old", url: "https://old.example:9000/h", events: ["order.paid"], enabled: true, manifest: null, settings: {}, created_at: "" });
     const html = await (await b.get(`/admin/shops/${shop.id}/hooks`)).text();
     expect(html).toContain("この URL には送れません");
+    expect(await (await b.get(`/admin/shops/${shop.id}/hooks/ep-port`)).text()).toContain("この URL には送れません");
     const path = `/admin/shops/${shop.id}/hooks/ep-port`;
     const res = await b.post(path, { url: "https://old.example:9000/h", name: "old", events: "order.shipped" });
     expect(res.headers.get("location")).toBe(`${path}?flash=saved`);

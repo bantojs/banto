@@ -29,8 +29,9 @@ export function asciiHookUrl(url: string): string {
 
 /**
  * 外部プラグインの URL として受け付けるか（登録・更新）。http(s) で、行き先が公開のアドレスかドメイン名、banto.invalid でない。
+ * ポートは WEB_PORTS だけ。anyPort はバックアップの復元だけが使う（前のポートの行も残し、一覧の知らせと送る直前の判定で扱う）
  */
-export function externalHookUrl(url: string): boolean {
+export function externalHookUrl(url: string, opts: { anyPort?: boolean } = {}): boolean {
   if (!/^https?:\/\/[^\s]+$/.test(url)) return false;
   // DB（banto_hook_url_shape_ok、0142）と同じ形だけ: ホストは ASCII の名前か [IPv6]、利用者情報（user@）・制御文字・バックスラッシュは受けない。
   // URL パーサーは \ を区切りに読み、全角の数字や % の符号化を直すので、文字のまま比べる DB の検査と別のホストになる書き方を入口で断る
@@ -40,7 +41,7 @@ export function externalHookUrl(url: string): boolean {
   try {
     const u = new URL(url);
     if (isBundledHookHost(u.hostname)) return false;
-    return classifyHost(u.hostname) !== "blocked" && WEB_PORTS.has(u.port);
+    return classifyHost(u.hostname) !== "blocked" && (opts.anyPort === true || WEB_PORTS.has(u.port));
   } catch {
     return false;
   }
