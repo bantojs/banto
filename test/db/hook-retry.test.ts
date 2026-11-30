@@ -69,4 +69,48 @@ describe.skipIf(!dbAvailable)("失敗した配信を送り直す（0186）", () 
     expect(r).toEqual({ retried: 0, skipped: 1 });
     expect(await statusOf(lineFailed)).toMatchObject({ status: "failed" });
   });
+
+  it("LINE を止めたときに失敗にした配信・今は受け取らない出来事は戻さない。前の結果の文は消す", async () => {
+    const pool = getPool();
+    const lineOff = await delivery(f.shopId, ep, "failed");
+    await pool.query("update hook_deliveries set last_error = 'line_disabled: the LINE plugin was turned off' where id = $1", [lineOff]);
+    const other = (await pool.query<{ id: string }>("insert into hook_deliveries (shop_id, endpoint_id, event, payload, status, attempts) values ($1, $2, 'product.updated', '{}', 'failed', 5) returning id", [f.shopId, ep])).rows[0]!.id;
+    const ok = await delivery(f.shopId, ep, "failed");
+    expect(await retry(f.ownerId, f.shopId, ep, [lineOff, other, ok])).toEqual({ retried: 1, skipped: 2 });
+    expect(await statusOf(lineOff)).toMatchObject({ status: "failed" });
+    expect(await statusOf(other)).toMatchObject({ status: "failed" });
+    const r = (await pool.query<{ last_error: string | null; last_status: number | null }>("select last_error, last_status from hook_deliveries where id = $1", [ok])).rows[0]!;
+    expect(r).toEqual({ last_error: null, last_status: null });
+  });
+
+  it("選ばなければ新しいものから 100 件まで", async () => {
+    const pool = getPool();
+    await pool.query("update hook_deliveries set status = 'delivered' where endpoint_id = $1", [ep]);
+    await pool.query("insert into hook_deliveries (shop_id, endpoint_id, event, payload, status, attempts, created_at) select $1, $2, 'order.paid', '{}', 'failed', 5, now() - make_interval(secs => g) from generate_series(1, 105) g", [f.shopId, ep]);
+    expect(await retry(f.ownerId, f.shopId, ep, null)).toEqual({ retried: 100, skipped: 0 });
+    const left = (await pool.query<{ n: number }>("select count(*)::int as n from hook_deliveries where endpoint_id = $1 and status = 'failed'", [ep])).rows[0]!.n;
+    expect(left).toBe(5);
+    // 残ったのは古いもの
+    const oldest = (await pool.query<{ ok: boolean }>("select min(created_at) filter (where status = 'pending') > max(created_at) filter (where status = 'failed') as ok from hook_deliveries where endpoint_id = $1", [ep])).rows[0]!.ok;
+    expect(oldest).toBe(true);
+  });
+
+  it("LINE だけの知らせを送り直して、また失敗してもメールへの配り直しは 1 回だけ", async () => {
+    const pool = getPool();
+    const line = (await pool.query<{ id: string }>("insert into hook_endpoints (shop_id, name, url, events, enabled) values ($1, 'LINE', 'https://banto.invalid/plugins/line_buyer_notify', '{order.paid}', true) returning id", [f.shopId])).rows[0]!.id;
+    await pool.query("insert into hook_endpoints (shop_id, name, url, events, enabled) values ($1, 'メール', 'https://banto.invalid/plugins/email_resend', '{order.paid}', true)", [f.shopId]);
+    const d = (await pool.query<{ id: string }>("insert into hook_deliveries (shop_id, endpoint_id, event, payload, status, attempts) values ($1, $2, 'order.paid', '{\"notice_line_only\": true}', 'pending', 5) returning id", [f.shopId, line])).rows[0]!.id;
+    // 失敗 → メールへ配り直し（0176 のトリガー）
+    await pool.query("update hook_deliveries set status = 'failed', last_error = 'busy' where id = $1", [d]);
+    const fallbacks = async () => (await pool.query<{ n: number }>("select count(*)::int as n from hook_deliveries where payload->>'fallback_of' = $1", [d])).rows[0]!.n;
+    expect(await fallbacks()).toBe(1);
+    // 配り直し済みなら送り直さない
+    expect(await retry(f.ownerId, f.shopId, line, [d])).toEqual({ retried: 0, skipped: 1 });
+    // 配り直しが無かった（メール通知が無い・受け取らない構成）なら送り直せる。また失敗しても配り直しは 1 回だけ
+    await pool.query("delete from hook_deliveries where payload->>'fallback_of' = $1", [d]);
+    expect(await retry(f.ownerId, f.shopId, line, [d])).toEqual({ retried: 1, skipped: 0 });
+    await pool.query("update hook_deliveries set status = 'failed' where id = $1", [d]);
+    expect(await fallbacks()).toBe(1);
+    expect(await retry(f.ownerId, f.shopId, line, [d])).toEqual({ retried: 0, skipped: 1 });
+  });
 });

@@ -1934,13 +1934,18 @@ export class FakeSupabase {
       if (ep["enabled"] !== true) return json({ code: "22023", message: "endpoint_disabled" }, 400);
       const ids = args["p_ids"] as string[] | null;
       if (ids && ids.length > 100) return json({ code: "22023", message: "too_many_deliveries" }, 400);
-      const failed = this.tables.hook_deliveries
+      // 本物と同じ: 新しいものから 100 件を候補に、メールへ配り直し済み・LINE を止めたときの失敗・受け取らない出来事は送り直さない
+      const cand = this.tables.hook_deliveries
         .filter((d) => d["shop_id"] === shopId && d["endpoint_id"] === ep["id"] && d["status"] === "failed" && (!ids || ids.includes(String(d["id"]))))
-        .sort((a, b) => String(b["created_at"]).localeCompare(String(a["created_at"])));
-      const fellBack = (id: unknown) => this.tables.hook_deliveries.some((f) => (f["payload"] as Row | undefined)?.["fallback_of"] === String(id));
-      const target = failed.filter((d) => !fellBack(d["id"])).slice(0, 100);
-      for (const d of target) Object.assign(d, { status: "pending", attempts: 0, next_attempt_at: this.now() });
-      return json({ retried: target.length, skipped: Math.max(Math.min(failed.length, 100) - target.length, 0) });
+        .sort((a, b) => String(b["created_at"]).localeCompare(String(a["created_at"])))
+        .slice(0, 100);
+      const excluded = (d: Row) =>
+        this.tables.hook_deliveries.some((f) => (f["payload"] as Row | undefined)?.["fallback_of"] === String(d["id"])) ||
+        String(d["last_error"] ?? "").startsWith("line_disabled:") ||
+        !((ep["events"] ?? []) as string[]).includes(String(d["event"]));
+      const target = cand.filter((d) => !excluded(d));
+      for (const d of target) Object.assign(d, { status: "pending", attempts: 0, next_attempt_at: this.now(), last_status: null, last_error: null });
+      return json({ retried: target.length, skipped: cand.length - target.length });
     }
     if (fn === "order_annotate") {
       // 0106: 本物は test/db/order-tags.test.ts

@@ -68,5 +68,20 @@ describe("失敗した配信を送り直す（0186）", () => {
     const res = await b.post(`/admin/shops/${s.shop.id}/hooks/ep-crm/retry`, { all: "1" });
     expect(res.headers.get("location")).toContain("flash=retried&n=1&skipped=1");
     expect(row(s.sb, s.f2)).toMatchObject({ status: "failed" });
+    // 選んだものがすべて送り直さないものなら、そう知らせる
+    const only = await b.post(`/admin/shops/${s.shop.id}/hooks/ep-crm/retry`, { ids: s.f2 });
+    expect(only.headers.get("location")).toContain("flash=retry_skipped&skipped=1");
+    expect(await (await b.get(`/admin/shops/${s.shop.id}/hooks/ep-crm?flash=retry_skipped&skipped=1`)).text()).toContain("選んだ 1 件は送り直しませんでした");
+  });
+
+  it("表の 20 件より古い失敗にも「すべて送り直す」を出す。止めた連携の失敗には一覧のリンクを出さない。監査ログの画面に名前と件数", async () => {
+    const s = setup();
+    for (let i = 0; i < 25; i++) s.sb.tables.hook_deliveries.push({ id: crypto.randomUUID(), shop_id: s.shop.id, endpoint_id: "ep-crm", event: "order.paid", payload: {}, status: "delivered", attempts: 1, next_attempt_at: new Date().toISOString(), created_at: new Date(Date.now() + 1000 + i).toISOString() });
+    const b = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
+    const html = await (await b.get(`/admin/shops/${s.shop.id}/hooks/ep-crm`)).text();
+    expect(html).not.toContain('name="ids"');
+    expect(html).toContain("失敗した配信をすべて送り直す");
+    const list = await (await b.get(`/admin/shops/${s.shop.id}/hooks`)).text();
+    expect(list).not.toContain(`hooks/ep-off#deliveries`);
   });
 });

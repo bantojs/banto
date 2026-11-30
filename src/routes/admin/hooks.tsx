@@ -25,6 +25,7 @@ function retryFlash(q: (k: string) => string | undefined): { kind: "ok" | "error
   const code = q("flash");
   if (code === "retry_none") return { kind: "error", text: t("hooks.retry_none") };
   if (code === "retry_disabled") return { kind: "error", text: t("hooks.retry_disabled") };
+  if (code === "retry_skipped") return { kind: "error", text: tf("hooks.retry_skipped_only", { skipped: Number(q("skipped") ?? 0) || 0 }) };
   if (code !== "retried") return null;
   const n = Number(q("n") ?? 0) || 0;
   const skipped = Number(q("skipped") ?? 0) || 0;
@@ -188,11 +189,14 @@ hooks.get("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
   const shopId = param(c, "shopId");
   const shop = await loadShop(c, shopId, "integrations");
   if (!shop) return c.text(t("shop.not_found"), 404);
-  const [endpoints, deliveries] = await Promise.all([
+  const [endpoints, deliveries, retryReady] = await Promise.all([
     db.from<EndpointRow>("hook_endpoints").select("*", { eq: { shop_id: shopId }, order: "created_at.asc" }),
     db.from<DeliveryRow>("hook_deliveries").select("id,endpoint_id,event,status,attempts,last_status,last_error,created_at,next_attempt_at", { eq: { shop_id: shopId }, order: "created_at.desc", limit: 50 }),
+    migrated({ db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION),
   ]);
   const names = new Map(endpoints.map((e) => [e.id, e.name]));
+  // 送り直せる連携（0186 が当たっていて有効なもの）
+  const retryable = new Set(retryReady ? endpoints.filter((e) => e.enabled).map((e) => e.id) : []);
   const f = flash(c.req.query("flash"));
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("hooks.title")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("hooks.title") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "hooks" }}>
@@ -277,7 +281,7 @@ hooks.get("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
                 </td>
                 <td>
                   <span class={`status ${d.status === "delivered" ? "on" : d.status === "failed" ? "warn" : "info"}`}>{t(`hooks.status.${d.status}` as MessageKey)}</span>
-                  {d.status === "failed" ? (
+                  {d.status === "failed" && retryable.has(d.endpoint_id) ? (
                     <>
                       {" "}
                       <a href={`/admin/shops/${shop.id}/hooks/${d.endpoint_id}#deliveries`}>{t("hooks.retry_link")}</a>
@@ -411,8 +415,12 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
     owner(c).db.from<DeliveryRow>("hook_deliveries").select("id,endpoint_id,event,status,attempts,last_status,last_error,created_at,next_attempt_at", { eq: { shop_id: shop.id, endpoint_id: endpoint.id }, order: "created_at.desc", limit: 20 }),
     migrated({ db: owner(c).db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION),
   ]);
-  // 失敗した配信を送り直す（0186）。有効な連携で、失敗した配信があるときだけ
-  const canRetry = retryReady && endpoint.enabled && deliveries.some((d) => d.status === "failed");
+  // 失敗した配信を送り直す（0186）。有効な連携で、失敗した配信があるときだけ（表の 20 件より古い失敗もあるので別に 1 件だけ引く）
+  const anyFailed = retryReady && endpoint.enabled
+    ? deliveries.some((d) => d.status === "failed") || (await owner(c).db.from<DeliveryRow>("hook_deliveries").select("id", { eq: { shop_id: shop.id, endpoint_id: endpoint.id, status: "failed" }, limit: 1 })).length > 0
+    : false;
+  const canRetry = anyFailed;
+  const showChecks = canRetry && deliveries.some((d) => d.status === "failed");
   const signing = secret && !conn ? await endpointSecret(secret, endpoint.id) : null;
   const base = `/admin/shops/${shop.id}/hooks/${endpoint.id}`;
   const f = retryFlash((k) => c.req.query(k)) ?? flash(c.req.query("flash"));
@@ -481,7 +489,7 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
           <tbody>
             {deliveries.map((d) => (
               <tr>
-                {canRetry ? <td>{d.status === "failed" ? <input type="checkbox" name="ids" value={d.id} aria-label={t("hooks.retry_link")} /> : null}</td> : null}
+                {showChecks ? <td>{d.status === "failed" ? <input type="checkbox" name="ids" value={d.id} aria-label={`${t("hooks.retry_link")}: ${formatDateTime(d.created_at)} ${isHookEvent(d.event) ? eventLabel(d.event) : d.event}`} /> : null}</td> : null}
                 <td>{formatDateTime(d.created_at)}</td>
                 <td>{isHookEvent(d.event) ? eventLabel(d.event) : <code>{d.event}</code>}</td>
                 <td>
@@ -499,7 +507,11 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
           <>
             <p class="muted">{t("hooks.retry_hint")}</p>
             <p>
-              <button type="submit">{t("hooks.retry_selected")}</button>{" "}
+              {showChecks ? (
+                <>
+                  <button type="submit">{t("hooks.retry_selected")}</button>{" "}
+                </>
+              ) : null}
               <button type="submit" name="all" value="1" class="secondary">
                 {t("hooks.retry_all")}
               </button>
@@ -636,11 +648,11 @@ hooks.post("/:shopId/hooks/:endpointId/retry", requireOwner, async (c: AdminCont
   const body = await c.req.parseBody({ all: true });
   const raw = body["ids"];
   const ids = (Array.isArray(raw) ? raw : raw ? [raw] : []).filter((x): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/.test(x)).slice(0, 100);
-  const f = { all: typeof body["all"] === "string" ? body["all"] : "" };
-  if (f["all"] !== "1" && ids.length === 0) return c.redirect(`${base}?flash=retry_none#deliveries`);
+  const all = body["all"] === "1";
+  if (!all && ids.length === 0) return c.redirect(`${base}?flash=retry_none#deliveries`);
   try {
-    const r = await db.rpc<{ retried: number; skipped: number }>("hook_deliveries_retry", { p_shop_id: shop.id, p_endpoint_id: endpoint.id, p_ids: f["all"] === "1" ? null : ids });
-    if (!r.retried) return c.redirect(`${base}?flash=retry_none#deliveries`);
+    const r = await db.rpc<{ retried: number; skipped: number }>("hook_deliveries_retry", { p_shop_id: shop.id, p_endpoint_id: endpoint.id, p_ids: all ? null : ids });
+    if (!r.retried) return c.redirect(r.skipped > 0 ? `${base}?flash=retry_skipped&skipped=${r.skipped}#deliveries` : `${base}?flash=retry_none#deliveries`);
     return c.redirect(`${base}?flash=retried&n=${r.retried}&skipped=${r.skipped}#deliveries`);
   } catch (e) {
     if (e instanceof DbError && /endpoint_disabled/.test(e.message)) return c.redirect(`${base}?flash=retry_disabled#deliveries`);
