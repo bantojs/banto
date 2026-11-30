@@ -147,7 +147,9 @@ async function loadLiquidChoice(c: Ctx, s: LiquidScope, known?: { cartLines: Car
 /** カートの行の商品の画像（行が無ければ DB に問い合わせない。お店の画面の一覧と同じく短く覚える） */
 export async function cartImagesFor(sf: StorefrontData, shop: PublicShop, lines: CartLine[]): Promise<CartImages> {
   if (lines.length === 0) return new Map();
-  const rows = await sf.cartImages(shop, lines.map((l) => l.product.id));
+  // 会員だけに見せる商品（0098 の hide）の画像だけ、会員の読み取りの経路で足す（0185。ほかは今までどおり覚えた結果）
+  const hidden = lines.filter((l) => l.product.audience_id && l.product.audience_mode === "hide").map((l) => l.product.id);
+  const rows = await sf.cartImages(shop, lines.map((l) => l.product.id), hidden);
   const out = new Map<string, ProductImageRow[]>();
   for (const r of rows) out.set(r.product_id, [...(out.get(r.product_id) ?? []), r]);
   return out;
