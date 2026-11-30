@@ -31,6 +31,7 @@ import { COD_MIGRATION, enabledModules, moduleEnabled } from "../../modules/regi
 import { PAYMENT_FEES_MIGRATION } from "../../commerce/payment-fees";
 import { CHECKOUT_MEMBERS_ONLY_MIGRATION } from "../../commerce/checkout";
 import { migrated } from "../../db/migration-state";
+import { ATTR_FILTER_MIGRATION } from "../../storefront/list-filter";
 import { normalizeDomain, shopHome } from "../../storefront/urls";
 import { TAX_ROUNDINGS, shopTaxRates, taxRoundingOf } from "../../commerce/tax";
 import { AutocheckHint, AutocheckScript, autocheckAttrs } from "./autocheck";
@@ -895,7 +896,9 @@ const FIELDS_ADD_SCRIPT = `(function(){
 const FIELD_TYPE_LABEL: Record<FieldType, MessageKey> = { text: "fields.type_text", textarea: "fields.type_textarea", number: "fields.type_number", url: "fields.type_url", select: "fields.type_select", image: "fields.type_image" };
 const FIELD_VIS_LABEL: Record<FieldVisibility, MessageKey> = { public: "fields.vis_public", card: "fields.vis_card", private: "fields.vis_private" };
 
-function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind: "product" | "customer"; flash: ReturnType<typeof flash> }) {
+function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind: "product" | "customer"; flash: ReturnType<typeof flash>; filterReady?: boolean }) {
+  // お店の一覧の絞り込みに使う（0187）の欄。当てる前は出さない
+  const filterReady = props.filterReady === true;
   const { shop } = props;
   const product = props.kind === "product";
   const title = t(product ? "fields.title" : "customer_fields.title");
@@ -918,6 +921,7 @@ function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind
                 <th>{t("fields.col_type")}</th>
                 <th>{t("fields.col_options")}</th>
                 {product ? <th>{t("fields.col_visibility")}</th> : null}
+                {product && filterReady ? <th>{t("fields.col_filter")}</th> : null}
                 <th>{t("fields.col_delete")}</th>
               </tr>
             </thead>
@@ -960,6 +964,12 @@ function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind
                           </option>
                         ))}
                       </select>
+                    </td>
+                  ) : null}
+                  {product && filterReady ? (
+                    <td>
+                      {/* お店の一覧の絞り込みに使う（0187）。公開の選択肢の項目だけ効く */}
+                      <input type="checkbox" name={`f_filter_${i}`} value="on" checked={f?.filter === true} aria-label={f ? tf("fields.filter_label", { label: f.label }) : t("fields.col_filter")} />
                     </td>
                   ) : null}
                   <td>
@@ -1076,7 +1086,8 @@ shops.get("/:shopId/fields", requireOwner, async (c: AdminContext) => {
   const shop = await loadShop(c, param(c, "shopId"), "catalog");
   // 定義は shops の行に置くので、settings の項目も要る（RLS、0024）
   if (!shop || !can(c.get("shopAccess"), "settings")) return c.text(t("shop.not_found"), 404);
-  return c.html(<FieldsPage shop={shop} access={c.get("shopAccess")} kind="product" flash={flash(c.req.query("flash"))} />);
+  const filterReady = await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, ATTR_FILTER_MIGRATION);
+  return c.html(<FieldsPage shop={shop} access={c.get("shopAccess")} kind="product" flash={flash(c.req.query("flash"))} filterReady={filterReady} />);
 });
 shops.get("/:shopId/customer-fields", requireOwner, async (c: AdminContext) => {
   const shop = await loadShop(c, param(c, "shopId"), "customers");
