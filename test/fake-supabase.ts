@@ -1924,6 +1924,29 @@ export class FakeSupabase {
       e["storefront_events"] = args["p_grant"] ? FakeSupabase.relayEffective(requested, args["p_grant"] as Row) : null;
       return json(e["storefront_events"]);
     }
+    if (fn === "hook_deliveries_retry") {
+      // 0186: 本物は test/db/hook-retry.test.ts
+      if (!this.appliedMigrations.includes("0186_hook_delivery_retry")) return json({ code: "PGRST202", message: "Could not find the function public.hook_deliveries_retry" }, 404);
+      const shopId = String(args["p_shop_id"]);
+      if (!uid || !(this.ownedShopIds(uid).has(shopId) || this.memberPerms(uid, shopId).includes("integrations"))) return json({ code: "42501", message: "not_permitted" }, 403);
+      const ep = this.tables.hook_endpoints.find((e) => e["id"] === args["p_endpoint_id"] && e["shop_id"] === shopId);
+      if (!ep) return json({ code: "P0002", message: "not_found" }, 400);
+      if (ep["enabled"] !== true) return json({ code: "22023", message: "endpoint_disabled" }, 400);
+      const ids = args["p_ids"] as string[] | null;
+      if (ids && ids.length > 100) return json({ code: "22023", message: "too_many_deliveries" }, 400);
+      // 本物と同じ: 新しいものから 100 件を候補に、メールへ配り直し済み・LINE を止めたときの失敗・受け取らない出来事は送り直さない
+      const cand = this.tables.hook_deliveries
+        .filter((d) => d["shop_id"] === shopId && d["endpoint_id"] === ep["id"] && d["status"] === "failed" && (!ids || ids.includes(String(d["id"]))))
+        .sort((a, b) => String(b["created_at"]).localeCompare(String(a["created_at"])))
+        .slice(0, 100);
+      const excluded = (d: Row) =>
+        this.tables.hook_deliveries.some((f) => (f["payload"] as Row | undefined)?.["fallback_of"] === String(d["id"])) ||
+        String(d["last_error"] ?? "").startsWith("line_disabled:") ||
+        !((ep["events"] ?? []) as string[]).includes(String(d["event"]));
+      const target = cand.filter((d) => !excluded(d));
+      for (const d of target) Object.assign(d, { status: "pending", attempts: 0, next_attempt_at: this.now(), last_status: null, last_error: null });
+      return json({ retried: target.length, skipped: cand.length - target.length });
+    }
     if (fn === "order_annotate") {
       // 0106: 本物は test/db/order-tags.test.ts
       const shopId = String(args["p_shop_id"]);
