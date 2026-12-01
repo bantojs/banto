@@ -77,4 +77,39 @@ describe.skipIf(!dbAvailable)("会員価格（0099）", () => {
     expect(await expectDbError(() => asUser(a.ownerId, (c) => c.query("update audiences set condition = $2 where id = $1", [member, JSON.stringify({ param: "ref", set: true })])))).toMatch(/audience_display_only_in_use/);
     expect(await expectDbError(() => asAnon((c) => c.query("select * from price_rules")))).toMatch(/permission denied/);
   });
+  it("0188: 「セール品には使わない」の決まりは、通常価格のある SKU に効かない（% 引きも固定の価格も・ゲストに見せる会員価格も）", async () => {
+    await pool().query("delete from price_rules where shop_id = $1", [a.shopId]);
+    const add = (name: string, extra: Record<string, unknown>) =>
+      asUser(a.ownerId, (c) => c.query("insert into price_rules (shop_id, name, audience_id, sku_ids, price_jpy, percent_off, exclude_sale) values ($1, $2, $3, $4, $5, $6, $7)", [a.shopId, name, member, [a.skuId], extra["price"] ?? null, extra["pct"] ?? null, extra["excl"] ?? false]));
+    const floor = async () => (await asAnon((c) => c.query<{ member_price_jpy: number }>("select * from product_public_member_prices($1, $2)", [a.shopId, [a.skuId]]))).rows[0]?.member_price_jpy ?? null;
+    // 列の既定は false（今ある決まりはセール品にも効く）
+    await add("会員 10%", { pct: 10 });
+    expect((await pool().query<{ e: boolean }>("select exclude_sale as e from price_rules where name = '会員 10%'")).rows[0]!.e).toBe(false);
+    await pool().query("update skus set compare_at_price_jpy = 4000 where id = $1", [a.skuId]);
+    expect(await price(a.skuId, silverCid)).toBe(2700);
+    // 印を付けると、セール品には効かない
+    await pool().query("update price_rules set exclude_sale = true where name = '会員 10%'");
+    expect(await price(a.skuId, silverCid)).toBe(3000);
+    expect(await floor()).toBe(null);
+    // 固定の価格の決まりも同じ。印の無い決まりは今までどおり効く（いちばん安いもの）
+    await add("会員 2000 円（セールを除く）", { price: 2000, excl: true });
+    await add("会員 2800 円", { price: 2800 });
+    expect(await price(a.skuId, silverCid)).toBe(2800);
+    expect(await floor()).toBe(2800);
+    // セールが終わる（通常価格を外す）と、印の付いた決まりがまた効く
+    await pool().query("update skus set compare_at_price_jpy = null where id = $1", [a.skuId]);
+    expect(await price(a.skuId, silverCid)).toBe(2000);
+    expect(await floor()).toBe(2000);
+    // 予約の単価の写し直しも同じ判定（セール品なら印の付いた決まりを使わない）
+    await pool().query("update skus set compare_at_price_jpy = 4000 where id = $1", [a.skuId]);
+    const res = await asService(async (c) => (await c.query<{ r: string }>("select reserve_stock($1, $2::jsonb) as r", [a.shopId, JSON.stringify([{ sku_id: a.skuId, qty: 1 }])])).rows[0]!.r);
+    const unit = await asService(async (c) => {
+      await c.query("update reservations set customer_id = $2 where id = $1", [res, silverCid]);
+      return (await c.query<{ r: { unit_price_jpy: number }[] }>("select apply_reservation_member_prices($1, $2) as r", [res, a.shopId])).rows[0]!.r[0]!.unit_price_jpy;
+    });
+    expect(unit).toBe(2800);
+    await asService((c) => c.query("select release_reservation($1, $2)", [res, a.shopId]));
+    await pool().query("update skus set compare_at_price_jpy = null where id = $1", [a.skuId]);
+    await pool().query("delete from price_rules where shop_id = $1", [a.shopId]);
+  });
 });
