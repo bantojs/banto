@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { FakeStripe } from "./fake-stripe";
 import { ADDRESS, BASE, Browser, appWith, externalHosts, memberLogin, memberMail, quoteFrom } from "./helpers";
+import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 
 /** 会員価格（0099、docs/audiences.md「会員価格」）: 表示・カート・決済の額・予約の単価・管理画面 */
 
@@ -13,8 +14,8 @@ afterEach(() => {
   externalHosts.clear();
 });
 
-function setup() {
-  const sb = new FakeSupabase();
+function setup(opts: { applied?: string[] } = {}) {
+  const sb = new FakeSupabase(opts.applied ? { appliedMigrations: opts.applied } : {});
   const stripe = new FakeStripe();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, {
@@ -90,5 +91,41 @@ describe("会員価格", () => {
     const ok = await b.post(base, { name: "固定", audience_id: GOLD, skus: "TEE-M", kind: "price", amount: "2000", enabled: "on" });
     expect(ok.headers.get("location")).toContain("flash=saved");
     expect(sb.tables.price_rules.find((r) => r["name"] === "固定")).toMatchObject({ price_jpy: 2000, percent_off: null, product_condition: null });
+  });
+});
+
+describe("会員価格の「セール品には使わない」（0188）", () => {
+  it("管理画面: 新しい決まりは既定で ON。外して保存もできる。一覧に「セール品を除く」", async () => {
+    const { app, shop, sb } = setup();
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const base = `/admin/shops/${shop.id}/modules/audiences/prices`;
+    const form = await (await b.get(`${base}/new`)).text();
+    expect(form).toMatch(/name="exclude_sale" value="on" checked/);
+    await b.post(base, { name: "除く", audience_id: GOLD, skus: "TEE-M", kind: "percent", amount: "10", enabled: "on", exclude_sale: "on" });
+    await b.post(base, { name: "含む", audience_id: GOLD, skus: "TEE-M", kind: "percent", amount: "10", enabled: "on" });
+    expect(sb.tables.price_rules.find((r) => r["name"] === "除く")).toMatchObject({ exclude_sale: true });
+    expect(sb.tables.price_rules.find((r) => r["name"] === "含む")).toMatchObject({ exclude_sale: false });
+    expect(await (await b.get(base)).text()).toContain("セール品を除く");
+  });
+
+  it("管理画面: 0188 の前は欄を出さず、列も送らない", async () => {
+    const { app, shop, sb: sb2 } = setup({ applied: BUNDLED_MIGRATIONS.filter((v) => v !== "0188_member_price_exclude_sale") });
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const base = `/admin/shops/${shop.id}/modules/audiences/prices`;
+    expect(await (await b.get(`${base}/new`)).text()).not.toContain('name="exclude_sale"');
+    await b.post(base, { name: "前", audience_id: GOLD, skus: "TEE-M", kind: "percent", amount: "10", enabled: "on", exclude_sale: "on" });
+    expect(sb2.tables.price_rules.find((r) => r["name"] === "前")).not.toHaveProperty("exclude_sale");
+  });
+
+  it("セール品の SKU には、印の付いた決まりの会員価格を見せない・使わない", async () => {
+    const { app, mail, teeM, sb } = setup();
+    sb.tables.price_rules[0]!["exclude_sale"] = true;
+    teeM["compare_at_price_jpy"] = 4000;
+    const gold = new Browser(app, BASE);
+    await memberLogin(gold, mail, "/my-shop", "gold@example.com");
+    const html = await (await gold.get("/my-shop/products/tee")).text();
+    expect(html).not.toContain("2,400");
+    teeM["compare_at_price_jpy"] = null;
+    expect(await (await gold.get("/my-shop/products/tee")).text()).toContain("2,400");
   });
 });

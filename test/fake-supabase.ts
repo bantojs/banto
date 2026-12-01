@@ -781,7 +781,9 @@ export class FakeSupabase {
       if (Array.isArray(c["brand"])) return (c["brand"] as string[]).some((x) => String(p["brand"] ?? "").toLowerCase() === x.toLowerCase());
       return false;
     };
-    const rules = this.tables.price_rules.filter((r) => r["shop_id"] === k["shop_id"] && r["enabled"] !== false
+    // 0188: セール品（通常価格のある SKU）には exclude_sale の決まりを使わない
+    const sale = k["compare_at_price_jpy"] !== null && k["compare_at_price_jpy"] !== undefined;
+    const rules = this.tables.price_rules.filter((r) => r["shop_id"] === k["shop_id"] && r["enabled"] !== false && !(r["exclude_sale"] === true && sale)
       && (!r["starts_at"] || Date.parse(String(r["starts_at"])) <= now) && (!r["ends_at"] || Date.parse(String(r["ends_at"])) > now)
       && (((r["sku_ids"] ?? []) as string[]).includes(String(k["id"])) || ((r["product_ids"] ?? []) as string[]).includes(String(p["id"])) || (r["product_condition"] ? leafOk(r["product_condition"] as Row) : false)));
     const cand = (r: Row) => (r["price_jpy"] !== null && r["price_jpy"] !== undefined ? Number(r["price_jpy"]) : Math.floor((base * (100 - Number(r["percent_off"]))) / 100));
