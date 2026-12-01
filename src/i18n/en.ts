@@ -3472,6 +3472,8 @@ export const en: Record<MessageKey, string> = {
   "mprice.starts": "Starts (empty for now)",
   "mprice.ends": "Ends (empty for no end)",
   "mprice.enabled": "Enabled",
+  "mprice.exclude_sale": "Do not apply to sale items (SKUs with a regular price), for both percent-off and fixed prices",
+  "mprice.exclude_sale_short": "excl. sale items",
   "mprice.delete": "Delete this member price",
   "mprice.saved": "Member price saved.",
   "mprice.deleted": "Member price deleted.",

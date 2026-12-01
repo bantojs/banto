@@ -3479,6 +3479,8 @@ export const ja = {
   "mprice.starts": "始まり（空ならすぐ）",
   "mprice.ends": "終わり（空なら期限なし）",
   "mprice.enabled": "有効にする",
+  "mprice.exclude_sale": "セール品（通常価格のある SKU）には使わない（% 引きも固定の価格も）",
+  "mprice.exclude_sale_short": "セール品を除く",
   "mprice.delete": "この会員価格を消す",
   "mprice.saved": "会員価格を保存しました。",
   "mprice.deleted": "会員価格を消しました。",
