@@ -96,10 +96,11 @@ stripeWebhook.post("/", async (c: Ctx) => {
       await db.recordWebhookEvent("stripe", event.id);
       return c.json({ received: true, ignored: "wrong_account", outcome: "no_reservation" });
     }
-    // 接続先と違っても、この予約の決済ページをそのアカウントで作ったのが Banto なら（0189、決済ページを作るときに予約に残す）、
-    // ふつうの確定の道を通す（接続先を変えた直後の通知。返金の道へ進めると、同じ通知のもう 1 本の確定と並んで注文と返金の両方が起きうる）。
-    // 予約に残るのは Banto が決済ページを作ったアカウントだけなので、ほかの接続済みアカウントがこの道に入ることはない
-    if (expected !== event.account && !(await madeOnAccount(c, url, db, reservationId, shopId, event.account))) {
+    // 接続先と違っても、Banto がこの予約のために作った決済ページ（0189、作ったときに決済ページの ID とアカウントを予約に残す）の
+    // 通知なら、ふつうの確定の道を通す（接続先を変えた直後の通知。返金の道へ進めると、同じ通知のもう 1 本の確定と並んで注文と返金の
+    // 両方が起きうる）。アカウントだけでなく決済ページの ID も合わせるので、前のアカウントの持ち主が自分で作った決済ページ
+    // （metadata を真似たもの）や、ほかの接続済みアカウントはこの道に入らない
+    if (expected !== event.account && !(await bantoSession(c, url, db, reservationId, shopId, event.account, session.id))) {
       // 運営者が決済の途中で接続先を変えたときに起きる。確定はしない（別の接続済みアカウントの支払いで、このショップの予約を
       // 注文にさせない）。このショップの予約への支払い済みの通知なら、その支払いを支払われたアカウントで返金する（支払い済み・注文なし・
       // 返金なしにしない）。予約の無い支払い（同じアカウントでほかのソフトが作った Checkout など）には触らない。
@@ -173,12 +174,14 @@ function invalidUuid(e: unknown): boolean {
   return e instanceof PrivilegedRpcError && e.status === 400 && /"code"\s*:\s*"22P02"/.test(e.dbMessage);
 }
 
-/** 0189: この予約の決済ページを、通知のアカウントで Banto が作ったか（0189 の前・残っていない・ID の形が違うなら false） */
-async function madeOnAccount(c: Ctx, url: string, db: PrivilegedDb, reservationId: string, shopId: string, account: string): Promise<boolean> {
+/** 0189: 通知の決済ページが、Banto がこの予約のために通知のアカウントで作ったものか（0189 の前・残っていない・ID の形が違うなら false） */
+async function bantoSession(c: Ctx, url: string, db: PrivilegedDb, reservationId: string, shopId: string, account: string, sessionId: unknown): Promise<boolean> {
+  if (typeof sessionId !== "string" || !sessionId) return false;
   const state = migrationStateFor(c, url);
   if (!state || !(await migrated(state, STRIPE_RESERVATION_ACCOUNT_MIGRATION))) return false;
   try {
-    return (await db.reservationStripeAccount(reservationId, shopId)) === account;
+    const r = await db.reservationStripeSession(reservationId, shopId);
+    return r !== null && r.account === account && r.session === sessionId;
   } catch (e) {
     if (invalidUuid(e)) return false;
     throw e;

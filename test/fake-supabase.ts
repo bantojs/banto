@@ -4961,16 +4961,17 @@ export class FakeSupabase {
       });
     }
     // 0180: お支払いに戻る（本物は test/db/payment-resume.test.ts）
-    // 0189: Stripe Connect の決済ページを作ったアカウント
-    if (fn === "reservation_set_stripe_account") {
+    // 0189: Stripe Connect の決済ページとそれを作ったアカウント
+    if (fn === "reservation_set_stripe_session") {
       const r = this.tables.reservations.find((x) => x["id"] === args["p_reservation_id"] && x["shop_id"] === args["p_shop_id"] && x["status"] === "pending");
-      if (!r || r["stripe_account"]) return json(false);
+      if (!r || r["stripe_account"] || r["stripe_session"]) return json(false);
       r["stripe_account"] = args["p_account"];
+      r["stripe_session"] = args["p_session"];
       return json(true);
     }
-    if (fn === "reservation_stripe_account") {
+    if (fn === "reservation_stripe_session") {
       const r = this.tables.reservations.find((x) => x["id"] === args["p_reservation_id"] && x["shop_id"] === args["p_shop_id"]);
-      return json(r?.["stripe_account"] ?? null);
+      return json(r?.["stripe_account"] && r?.["stripe_session"] ? { account: r["stripe_account"], session: r["stripe_session"] } : null);
     }
     if (fn === "reservation_set_payment_session") {
       const r = this.tables.reservations.find((x) => x["id"] === args["p_reservation_id"] && x["shop_id"] === args["p_shop_id"] && x["status"] === "pending");
