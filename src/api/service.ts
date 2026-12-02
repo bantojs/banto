@@ -884,7 +884,6 @@ export class ApiService {
       p_offset: Math.min(q.offset ?? 0, 1_000_000_000),
     });
   };
-  /** 会員のお気に入り（0123、新しい順）。customers:read */
   /** 会員の発行済みのクーポン（0191。coupons:read、状態を問わず新しい順。注文は orders:read もあるときだけ）。続きは前の応答の cursor を after に */
   customerCoupons = async (id: string, q: { after?: string | undefined; limit?: number | undefined } = {}) => {
     const cid = uuidOr404(id);
@@ -894,6 +893,7 @@ export class ApiService {
     const r = await this.call<CustomerCouponPage>("api_customer_coupons", { p_customer_id: cid, p_limit: q.limit ?? 50, p_before: before });
     return { items: r.items, cursor: couponCursorOf(r.next) };
   };
+  /** 会員のお気に入り（0123、新しい順）。customers:read */
   customerFavorites = async (id: string) => {
     return this.call<{ items: Record<string, unknown>[] }>("api_customer_favorites", { p_customer_id: uuidOr404(id) });
   };

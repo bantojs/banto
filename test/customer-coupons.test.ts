@@ -91,6 +91,8 @@ describe("会員の詳細のクーポン（0191）", () => {
     const next = await (await b.get(more!.replace(/&amp;/g, "&"))).text();
     expect(codesIn(next)).toEqual(["BDAY-NEW", "BDAY-REV", "SPRING-OFF", "BDAY-OLD", "BDAY-USED"]);
     expect(next).toContain("新しいものに戻る");
+    // 形の違う印は無いものとして最初のページ
+    expect((await b.get(`${detail}?coupons_after=1~${gid(1)}`)).status).toBe(200);
   });
 
   it("モジュール coupons が OFF・0191 の前は欄を出さない", async () => {
@@ -140,7 +142,8 @@ describe("REST GET /api/v1/customers/{id}/coupons（0191）", () => {
     expect(withOrders.json.items![4]!.order).toMatchObject({ number: 1001 });
     const p1 = await get(app, tok, `/customers/${CID}/coupons?limit=2`);
     expect(p1.json.items!.map((i) => i.code)).toEqual(["BDAY-NEW", "BDAY-REV"]);
-    const p2 = await get(app, tok, `/customers/${CID}/coupons?limit=2&after=${encodeURIComponent(p1.json.cursor!)}`);
+    // 返った cursor をそのまま URL に置いて続きが読める
+    const p2 = await get(app, tok, `/customers/${CID}/coupons?limit=2&after=${p1.json.cursor!}`);
     expect(p2.json.items!.map((i) => i.code)).toEqual(["SPRING-OFF", "BDAY-OLD"]);
     expect((await get(app, tok, `/customers/${CID}/coupons?after=nope`)).status).toBe(400);
   });
@@ -163,6 +166,8 @@ describe("REST GET /api/v1/customers/{id}/coupons（0191）", () => {
   it("続きの印は作った日時と id の組。形の違うものは読まない", () => {
     const at = "2026-11-05T00:00:00.123456+00:00";
     expect(readCouponCursor(couponCursorOf({ created_at: at, id: gid(1) }))).toEqual({ created_at: at, id: gid(1) });
-    for (const bad of ["", "x", `${at}~nope`, `nope~${gid(1)}`]) expect(readCouponCursor(bad)).toBe(null);
+    const cur = couponCursorOf({ created_at: at, id: gid(1) })!;
+    expect(cur).not.toMatch(/[+/=~]/);
+    for (const bad of ["", "x", `${at}~${gid(1)}`, couponCursorOf({ created_at: "1", id: gid(1) })!, couponCursorOf({ created_at: at, id: "nope" })!]) expect(readCouponCursor(bad)).toBe(null);
   });
 });
