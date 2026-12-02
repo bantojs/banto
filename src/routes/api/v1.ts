@@ -471,6 +471,13 @@ v1.post("/customers/upsert", async (c) =>
     .then((r) => c.json(r, r["created"] === true ? 201 : 200))
     .catch((e) => errorJson(c, e)),
 );
+// 会員の発行済みのクーポン（0191。coupons:read。状態を問わず新しい順、続きは cursor → after）
+v1.get("/customers/:id/coupons", async (c) =>
+  api(c)
+    .customerCoupons(c.req.param("id"), { after: c.req.query("after") || undefined, limit: int(c.req.query("limit"), 50) })
+    .then((r) => c.json(r, 200, { "cache-control": "no-store" }))
+    .catch((e) => errorJson(c, e)),
+);
 // お気に入り（同梱モジュール favorites、0123）。customers:read。書き込みは無い（本人の行為だけ）
 v1.get("/customers/:id/favorites", async (c) => api(c).customerFavorites(c.req.param("id")).then((r) => c.json(r, 200, { "cache-control": "no-store" })).catch((e) => errorJson(c, e)));
 v1.get("/favorites", async (c) =>

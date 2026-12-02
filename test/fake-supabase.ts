@@ -734,6 +734,32 @@ export class FakeSupabase {
     return this.orgMemberShops.some((m) => m.org_id === st["org_id"] && m.user_id === uid && m.perms.includes("stores"));
   }
 
+  /** 0191: 会員ごとの発行済みのクーポン（本物は banto_customer_coupon_grants、test/db/customer-coupon-grants.test.ts） */
+  customerCouponGrants(shopId: string, customerId: string, limit: number, before: Row | null, orders: boolean): { items: Row[]; next: Row | null } {
+    const n = Math.max(1, Math.min(Number(limit) || 50, 100));
+    const key = (g: Row) => `${String(g["created_at"] ?? "")}|${String(g["id"])}`;
+    const rows = this.tables.coupon_grants
+      .filter((g) => g["shop_id"] === shopId && g["customer_id"] === customerId)
+      .filter((g) => !before || key(g) < `${String(before["created_at"])}|${String(before["id"])}`)
+      .sort((x, y) => (key(x) < key(y) ? 1 : -1));
+    const now = new Date().toISOString();
+    const items = rows.slice(0, n).map((g) => {
+      const c = this.tables.coupon_campaigns.find((x) => x["id"] === g["campaign_id"]) ?? {};
+      const ends = (c["ends_at"] as string | null | undefined) ?? null;
+      const exp = (g["expires_at"] as string | null | undefined) ?? null;
+      const state = g["status"] !== "available" ? g["status"] : c["active"] === false ? "inactive" : (exp && exp <= now) || (ends && ends <= now) ? "expired" : "available";
+      const o = orders && (g["status"] === "used" || g["status"] === "held") && g["reservation_id"] ? this.tables.orders.find((x) => x["shop_id"] === shopId && x["reservation_id"] === g["reservation_id"]) : undefined;
+      return {
+        id: g["id"], code: g["code"], status: g["status"], state,
+        campaign: { id: c["id"], name: c["name"], kind: c["kind"], value: c["value"], active: c["active"] !== false },
+        expires_at: exp ?? ends, created_at: g["created_at"] ?? null, used_at: g["used_at"] ?? null,
+        order: o ? { id: o["id"], number: o["number"] } : null,
+      };
+    });
+    const last = rows.length > n ? items[n - 1]! : null;
+    return { items, next: last ? { created_at: last["created_at"], id: last["id"] } : null };
+  }
+
   private hasPerm(table: TableName, row: Row, uid: string | null): boolean {
     const perm = TABLE_PERM[table];
     const shopId = table === "shops" ? row["id"] : row["shop_id"];
@@ -2412,7 +2438,8 @@ export class FakeSupabase {
       return json({ issued: n });
     }
     if (fn === "coupon_grant_revoke") {
-      if (!uid || !this.ownedShopIds(uid).has(args["p_shop_id"] as string)) return json({ code: "42501", message: "shop_not_found" }, 403);
+      // 0024 から項目 marketing
+      if (!uid || !(this.ownedShopIds(uid).has(args["p_shop_id"] as string) || this.memberPerms(uid, args["p_shop_id"]).includes("marketing"))) return json({ code: "42501", message: "shop_not_found" }, 403);
       const g = this.tables.coupon_grants.find((x) => x["id"] === args["p_grant_id"] && x["shop_id"] === args["p_shop_id"] && x["status"] === "available");
       if (g) g["status"] = "revoked";
       return json(Boolean(g));
@@ -2713,6 +2740,13 @@ export class FakeSupabase {
       cur["attributes"] = next;
       cur["updated_at"] = this.now();
       return json(next);
+    }
+    if (fn === "customer_coupon_grants") {
+      // 0191。会員の詳細の「クーポン」。項目 customers、注文の番号は項目 orders もある人だけ
+      const shopId = String(args["p_shop_id"]);
+      const can = (p: string) => this.ownedShopIds(uid).has(shopId) || this.memberPerms(uid, shopId).includes(p);
+      if (!can("customers")) return json({ code: "42501", message: "shop_not_found" }, 403);
+      return json(this.customerCouponGrants(shopId, String(args["p_customer_id"]), Number(args["p_limit"] ?? 50), (args["p_before"] as Row | null) ?? null, can("orders")));
     }
     if (fn === "customer_login_providers") {
       // 0168。会員の詳細の「LINE・Google の連携」（ID は返さない）。項目 customers
@@ -3262,6 +3296,14 @@ export class FakeSupabase {
         case "api_article_save": return save("articles", { shop_id: shopId, blog_id: blog!["id"] }, args["p_article"] as Row);
         case "api_article_trash": return trash(arts.find((r) => r["id"] === args["p_article_id"]));
       }
+    }
+    if (fn === "api_customer_coupons") {
+      // 0191。coupons:read、注文は orders:read もあるときだけ
+      if (!need("coupons:read")) return unauthorized();
+      const shop = this.tables.shops.find((x) => x["id"] === shopId);
+      if (((shop?.["settings"] as Row | undefined)?.["modules"] as Row | undefined)?.["coupons"] !== true) return json({ code: "P0001", message: "module_disabled" }, 400);
+      if (!this.tables.customers.some((x) => x["shop_id"] === shopId && x["id"] === args["p_customer_id"])) return json({ code: "P0001", message: "not_found" }, 400);
+      return json(this.customerCouponGrants(shopId, String(args["p_customer_id"]), Number(args["p_limit"] ?? 50), (args["p_before"] as Row | null) ?? null, need("orders:read")));
     }
     if (fn.startsWith("api_coupon")) {
       if (!need(/create|update|delete|issue|revoke/.test(fn) ? "coupons:write" : "coupons:read")) return unauthorized();

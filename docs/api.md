@@ -157,6 +157,7 @@ SDK なしのステートレスな Streamable HTTP（プロトコル版 `2025-06
 | `GET /coupons/{id}/grants` | coupons:read | 発行済みのクーポン。`?status=available\|held\|used\|revoked&limit=&offset=` |
 | `POST /coupons/{id}/grants` | coupons:write | `customer_ids`（会員 id ごとに 1 枚）`count`（誰でも 1 回使えるコードの枚数）。合わせて 500 まで。発行したコードが返る |
 | `POST /coupon-grants/{id}/revoke` | coupons:write | 使っていない発行済みのクーポンを取り消す |
+| `GET /customers/{id}/coupons` | coupons:read | 会員に発行したクーポン（0191、状態を問わず新しい順、`?limit=`（100 まで）`&after=<前の応答の cursor>`）。`state` は `available` `held` `used` `revoked` に、期限を過ぎた `expired`・キャンペーンが止まっている `inactive` を足したもの。`campaign`（id・名前・種類・値・有効）、`expires_at`（1 枚の期限、無ければキャンペーンの終了日）、`order`（使った注文の id と番号。`orders:read` もあるときだけ、無ければ null）。REST だけ |
 | `GET /customers` | customers:read | `?q=`（メールアドレス・氏名の部分一致）`&email=`（完全一致）`&external_provider=&external_id=`（外部の ID の完全一致）`&updated_since=`（その時刻以後に変わった会員だけ、`updated_at` の昇順。同期の取り込み向け）`&marketing_consent=true|false`（案内メールの同意で絞る。0050）`&limit=&offset=` |
 | `POST /customers` | customers:write | `email` `name` `default_address` `external_ref` `attributes`。同じアドレスがあれば 409 `email_taken` |
 | `POST /customers/upsert` | customers:write | メールアドレスで引いて、あれば渡した鍵だけ更新（200）、無ければ作る（201、`created: true`）。外部の顧客マスタから Banto へ写す窓口。`email` は変えない。同じ `external_ref` が別の会員にあれば 409 `external_ref_taken` |
