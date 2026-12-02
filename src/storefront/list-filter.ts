@@ -51,6 +51,19 @@ export interface ListFilter {
   sale?: boolean;
   /** 商品の独自項目（鍵 → 値。0187） */
   attrs?: Record<string, string[]>;
+  /** その会員の条件の商品だけ（?audience=<条件の id>、0190。合う会員だけに出る） */
+  audience?: string;
+}
+
+/** ?audience= の名前（その会員の条件の商品だけの一覧、0190） */
+export const AUDIENCE_PARAM = "audience";
+/** 0190: ふつうの一覧に混ぜない会員の条件と、その条件の商品だけの一覧 */
+export const LIST_EXCLUDE_MIGRATION = "0190_list_exclude_audiences";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** URL の audience → 会員の条件の id（uuid の形でなければ undefined。小文字にそろえる） */
+export function audienceParamOf(values: readonly string[] | undefined): string | undefined {
+  const v = values?.[0]?.trim() ?? "";
+  return UUID_RE.test(v) ? v.toLowerCase() : undefined;
 }
 
 /** URL の tag の値（くり返し） → 選んだタグ。前後の空白を除き、文字で 50 まで、空と重なりを除いて 5 つまで（6 つ目からは捨てる） */
@@ -159,7 +172,8 @@ export function listFilterOf(query: Record<string, string[]>, attrKeys: readonly
   const vendor = vendorParamOf(query[VENDOR_PARAM]);
   const sale = saleParamOf(query[SALE_PARAM]);
   const attrs = listAttrsOf(query, attrKeys);
-  return { tags: listTagsOf(query["tag"] ?? []), ...(priceMin !== undefined ? { priceMin } : {}), ...(priceMax !== undefined ? { priceMax } : {}), ...(options ? { options } : {}), ...(vendor ? { vendor } : {}), ...(sale ? { sale } : {}), ...(attrs ? { attrs } : {}) };
+  const audience = audienceParamOf(query[AUDIENCE_PARAM]);
+  return { tags: listTagsOf(query["tag"] ?? []), ...(priceMin !== undefined ? { priceMin } : {}), ...(priceMax !== undefined ? { priceMax } : {}), ...(options ? { options } : {}), ...(vendor ? { vendor } : {}), ...(sale ? { sale } : {}), ...(attrs ? { attrs } : {}), ...(audience ? { audience } : {}) };
 }
 
 /** 価格で絞っているか */
@@ -177,5 +191,5 @@ export function needsListFilters(f: ListFilter | null | undefined): boolean {
  * セール中だけ（とカテゴリー）は載せる（セール商品の一覧として開かれるページ）。タグと組み合わせたものは載せない
  */
 export function filterNoindex(f: ListFilter | null | undefined): boolean {
-  return needsListFilters(f) || Boolean(f?.options) || Boolean(f?.vendor) || Boolean(f?.attrs) || Boolean(f?.sale && f.tags.length > 0);
+  return needsListFilters(f) || Boolean(f?.options) || Boolean(f?.vendor) || Boolean(f?.attrs) || Boolean(f?.audience) || Boolean(f?.sale && f.tags.length > 0);
 }

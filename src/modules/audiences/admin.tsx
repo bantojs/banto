@@ -11,6 +11,9 @@ import { moduleEnabled } from "../registry";
 import { customerFields, type CustomerField } from "../../customers/fields";
 import { describeAudience } from "../../members/audience";
 import { audiencesCacheKey } from "../../routes/audience-render";
+import { migrated } from "../../db/migration-state";
+import { LIST_EXCLUDE_MIGRATION } from "../../storefront/list-filter";
+import { NotSavedNotice, failCode, updateShop } from "../../routes/admin/shop-save";
 
 /**
  * 同梱モジュール「会員の条件」（0097_audiences、docs/audiences.md）。項目 marketing。
@@ -133,6 +136,8 @@ function fromBuilder(member: boolean, join: "all" | "any", rows: Row[]): unknown
 
 const FLASH: Record<string, { kind: "ok" | "error"; key: MessageKey }> = {
   saved: { kind: "ok", key: "aud.saved" },
+  list_saved: { kind: "ok", key: "aud.list_saved" },
+  list_invalid: { kind: "error", key: "aud.list_invalid" },
   deleted: { kind: "ok", key: "aud.deleted" },
   invalid: { kind: "error", key: "aud.invalid" },
   invalid_attr: { kind: "error", key: "aud.invalid_attr" },
@@ -149,6 +154,9 @@ audiencesAdmin.get("/", requireOwner, async (c: AdminContext) => {
   const rows = await owner(c).db.from<AudienceRow>("audiences").select("id,name,condition,updated_at", { eq: { shop_id: shop.id }, order: "name.asc", limit: 200 });
   const labels = Object.fromEntries(customerFields(shop.settings).map((f) => [f.key, f.label]));
   const fl = FLASH[c.req.query("flash") ?? ""];
+  // 0190: ふつうの一覧に混ぜない条件（当てる前は欄を出さない）
+  const listReady = rows.length > 0 && (await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, LIST_EXCLUDE_MIGRATION));
+  const excluded = listExcludeOf(shop.settings);
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("aud.title")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("modules.title"), href: `/admin/shops/${shop.id}/modules` }, { label: t("aud.title") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "modules", here: "audiences" }}>
       <PageHead title={t("aud.title")} sub={t("aud.intro")}>
@@ -160,6 +168,7 @@ audiencesAdmin.get("/", requireOwner, async (c: AdminContext) => {
         </a>
       </PageHead>
       {fl ? <p class={fl.kind === "ok" ? "notice" : "error"}>{t(fl.key)}</p> : null}
+      <NotSavedNotice flash={c.req.query("flash")} />
       {customerFields(shop.settings).length === 0 ? <p class="notice">{t("aud.no_fields")}</p> : null}
       {rows.length === 0 ? (
         <p class="muted">{t("aud.none")}</p>
@@ -188,9 +197,51 @@ audiencesAdmin.get("/", requireOwner, async (c: AdminContext) => {
         </table>
       )}
       {rows.length > 0 ? <p class="muted">{t("aud.snippet_hint")}</p> : null}
+      {listReady ? (
+        <section class="card" id="list-exclude">
+          <h2>{t("aud.list_title")}</h2>
+          <p class="muted">{t("aud.list_intro")}</p>
+          <form method="post" action={`${base(shop)}/list-exclude`}>
+            {rows.map((r) => (
+              <label style="display:block">
+                <input type="checkbox" name={`ex_${r.id}`} value="on" checked={excluded.includes(r.id)} /> {r.name}{" "}
+                <code style="user-select:all;white-space:nowrap">?audience={r.id}</code>
+              </label>
+            ))}
+            <p class="muted">{t("aud.list_hint")}</p>
+            <p>
+              <button type="submit">{t("shop.save")}</button>
+            </p>
+          </form>
+        </section>
+      ) : null}
       <p class="muted">{t("aud.cookie_hint")}</p>
     </AdminLayout>,
   );
+});
+
+/** ショップの設定の「ふつうの一覧に混ぜない会員の条件」（0190、shops.settings.audiences_list_exclude） */
+export function listExcludeOf(settings: Record<string, unknown> | null | undefined): string[] {
+  const v = settings?.["audiences_list_exclude"];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+audiencesAdmin.post("/list-exclude", requireOwner, async (c: AdminContext) => {
+  const shop = await scope(c);
+  if (!shop) return c.notFound();
+  if (!(await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, LIST_EXCLUDE_MIGRATION))) return c.redirect(base(shop));
+  const f = (await c.req.parseBody()) as Record<string, string | File>;
+  // このショップの条件だけ（DB のトリガーも確かめる）。並びは条件の一覧の順
+  const rows = await owner(c).db.from<{ id: string }>("audiences").select("id", { eq: { shop_id: shop.id }, order: "name.asc", limit: 200 });
+  const ids = rows.map((r) => r.id).filter((id) => f[`ex_${id}`] === "on").slice(0, 50);
+  try {
+    await updateShop(c, shop.id, { settings: { ...(shop.settings ?? {}), audiences_list_exclude: ids } });
+  } catch (e) {
+    // 保存できなかった（ショップの設定は項目 settings も要る: shops の更新の行の権限）か、形が違う
+    if (e instanceof DbError) return c.redirect(`${base(shop)}?flash=${failCode(e, "list_invalid")}#list-exclude`);
+    throw e;
+  }
+  return c.redirect(`${base(shop)}?flash=list_saved#list-exclude`);
 });
 
 /** ページ・記事の本文に貼る囲みの始まりの行（src/content/audience-blocks.ts。title は編集の画面の目印だけ） */

@@ -587,16 +587,16 @@ async function listingData(s: ShopScope, q: { categories: CategoryRow[]; categor
   const f = q.filter;
   // 3 文字以上の語が無ければ、カテゴリー・タグでも絞っていなければ探さない（インデックスが効かず全件を見るため。0161 の q_too_short）
   const searchable = !searchTooShort(q.q) || Boolean(f.tags.length > 0 || q.category || f.vendor || f.sale || f.attrs);
-  const query = { tags: f.tags, ...(f.vendor ? { brand: f.vendor } : {}), ...(f.sale ? { sale: true } : {}), ...(f.attrs ? { attrs: f.attrs } : {}), ...(f.priceMin !== undefined ? { priceMin: f.priceMin } : {}), ...(f.priceMax !== undefined ? { priceMax: f.priceMax } : {}), ...(f.options ? { options: f.options } : {}), category: q.category?.slug, ...(q.q && searchable ? { q: q.q } : {}), ...(q.sort ? { sort: q.sort } : {}), limit: STORE_PAGE_SIZE };
+  const query = { tags: f.tags, ...(f.audience ? { audience: f.audience } : {}), ...(f.vendor ? { brand: f.vendor } : {}), ...(f.sale ? { sale: true } : {}), ...(f.attrs ? { attrs: f.attrs } : {}), ...(f.priceMin !== undefined ? { priceMin: f.priceMin } : {}), ...(f.priceMax !== undefined ? { priceMax: f.priceMax } : {}), ...(f.options ? { options: f.options } : {}), category: q.category?.slug, ...(q.q && searchable ? { q: q.q } : {}), ...(q.sort ? { sort: q.sort } : {}), limit: STORE_PAGE_SIZE };
   const empty: ProductListPage = { items: [], total: 0, totalCapped: false, limit: STORE_PAGE_SIZE, offset: 0, nextOffset: null, nextCursor: null };
-  const [page, facets] = await Promise.all([searchable ? s.sf.productPage(s.shop, query, q.categories, { cursor: q.after, ...(q.count ? { count: true } : {}) }) : Promise.resolve(empty), s.sf.productFacets(s.shop, q.categories)]);
+  const [page, facets] = await Promise.all([searchable ? s.sf.productPage(s.shop, query, q.categories, { cursor: q.after, listing: true, ...(q.count ? { count: true } : {}) }) : Promise.resolve(empty), s.sf.productFacets(s.shop, q.categories)]);
   if (!page) return null;
   // 0150 の前は、使えた絞り込み（最初のタグ）だけを選んでいることにする（画面と URL を一覧の中身と合わせる）
   // ブランドは 0058 からの p_brand なので、どの DB でも効く
   const base: ListFilter = page.filtersIgnored ? { tags: f.tags.slice(0, 1), ...(f.vendor ? { vendor: f.vendor } : {}), ...(f.sale ? { sale: true } : {}) } : f;
   // 0153・0184 の前は、その絞り込みを選んでいないことにする
   const used: ListFilter = { ...(page.optionsIgnored ? { ...base, options: undefined } : base), ...(page.saleIgnored ? { sale: undefined } : {}), ...(page.attrsIgnored || page.filtersIgnored ? { attrs: undefined } : {}) };
-  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, sale: used.sale, attrs: used.attrs, q: q.q };
+  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, sale: used.sale, attrs: used.attrs, audience: used.audience, q: q.q };
   // ページ送りは並べ方を保つ。canonical（path）は並べ方を外す（並べ替えただけの同じ一覧を別のページにしない）
   const link = (cursor: string | null) => listUrl(s.ctx.shopPath, { ...cond, sort: q.sort, after: cursor });
   const path = q.top && !q.after ? "" : listUrl("", cond);

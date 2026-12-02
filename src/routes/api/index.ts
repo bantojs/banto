@@ -13,7 +13,7 @@ import type { AppEnv } from "../../app";
 import { createDbClient } from "../../db/client";
 import { searchTooShort } from "../../storefront/search-words";
 import { PRODUCT_OFFSET_MAX, PRODUCT_SEARCH_OFFSET_MAX, PRODUCT_SORTS, StorefrontData, storefrontCacheTtl, type ProductQuery, type ProductSort } from "../../storefront/data";
-import { LIST_TAGS_MAX, PRICE_GTE_PARAM, PRICE_LTE_PARAM, SALE_PARAM, VENDOR_PARAM, attrsInvalid, listAttrsOf, saleParamOf, listOptionsOf, listTagsOf, optionsTooMany, priceParamOf, vendorParamOf } from "../../storefront/list-filter";
+import { AUDIENCE_PARAM, audienceParamOf, LIST_TAGS_MAX, PRICE_GTE_PARAM, PRICE_LTE_PARAM, SALE_PARAM, VENDOR_PARAM, attrsInvalid, listAttrsOf, saleParamOf, listOptionsOf, listTagsOf, optionsTooMany, priceParamOf, vendorParamOf } from "../../storefront/list-filter";
 import { tagsOf } from "../../products/tags";
 import { categoryPath, categoryTree, type CategoryNode } from "../../products/categories";
 import { cardAttributes, filterFields, productFields, publicAttributes } from "../../products/fields";
@@ -129,10 +129,10 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
   if (sf instanceof Response) return sf;
   // total は最初のページだけ数える（ページごとに数え直させない）
   const first = !cursor && !query.offset;
-  const [page, facets] = await Promise.all([sf.productPage(shop, query, categories, { cursor, count: first }), d.sf.productFacets(shop, categories)]);
+  const [page, facets] = await Promise.all([sf.productPage(shop, query, categories, { cursor, count: first, listing: true }), d.sf.productFacets(shop, categories)]);
   if (!page) return c.json({ error: "invalid_request", field: "cursor" }, 400);
   // タグ 2 つ以上・価格は 0150 から（黙って絞らずに返さない）
-  if (page.filtersIgnored || page.optionsIgnored || page.saleIgnored || page.attrsIgnored) return c.json({ error: "migration_required" }, 409);
+  if (page.filtersIgnored || page.optionsIgnored || page.saleIgnored || page.attrsIgnored || page.audienceIgnored) return c.json({ error: "migration_required" }, 409);
   const catById = new Map(categories.map((x) => [x.id, x]));
   const cardFields = productFields(shop.settings).filter((f) => f.card);
   return c.json({
@@ -201,6 +201,13 @@ function productQuery(c: Ctx, attrKeys: readonly string[]): ProductQuery | strin
   if (attrs) out.attrs = attrs;
   const category = c.req.query("category");
   if (category) out.category = category;
+  // その会員の条件の商品だけ（audience=<条件の id>、0190）。形の違う値は 400。合う会員トークンのときだけ商品が出る
+  const audienceRaw = c.req.query(AUDIENCE_PARAM)?.trim();
+  if (audienceRaw) {
+    const audience = audienceParamOf([audienceRaw]);
+    if (!audience) return AUDIENCE_PARAM;
+    out.audience = audience;
+  }
   // ブランド（brand か、お店の画面と同じ filter.p.vendor。両方あれば brand）。長すぎる filter.p.vendor は黙って絞らずに返さず 400
   const vendor = vendorParamOf(all[VENDOR_PARAM]);
   if (!vendor && (all[VENDOR_PARAM] ?? []).some((v) => v.trim() !== "")) return VENDOR_PARAM;

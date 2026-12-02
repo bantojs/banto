@@ -1346,7 +1346,7 @@ export class FakeSupabase {
     return k ? { price: Number(k["price_jpy"]), compareAt: (k["compare_at_price_jpy"] as number | null) ?? null } : { price: null, compareAt: null };
   }
 
-  private productPublicList(args: Record<string, unknown>, aud: readonly string[] = []): Response {
+  private productPublicList(args: Record<string, unknown>, aud: readonly string[] = [], audienceOnly = false): Response {
     const shopId = args["p_shop_id"];
     if (!this.shopPublished(shopId)) return json({ items: [], next: null });
     const limit = Math.min(Math.max(Number(args["p_limit"] ?? 24) || 24, 1), 100);
@@ -1395,7 +1395,7 @@ export class FakeSupabase {
     const withKeywords = this.appliedMigrations.includes("0163_product_search_keywords");
     const text = (p: Row) => [p["name"], p["brand"] ?? "", tagsOf(p).join(" "), String(p["description"] ?? "").slice(0, 300), withKeywords ? String(p["search_keywords"] ?? "") : ""].join(" ").toLowerCase();
     let rows: Entry[] = this.tables.products
-      .filter((p) => p["shop_id"] === shopId && p["published"] === true && this.productOpen(p, aud))
+      .filter((p) => p["shop_id"] === shopId && p["published"] === true && this.productOpen(p, aud) && (!audienceOnly || aud.includes(String(p["audience_id"]))))
       .filter((p) => wantTags.every((t) => tagsOf(p).includes(t)))
       .filter((p) => !wantOptions || Object.entries(wantOptions).every(([k, vals]) => vals.length === 0 || this.optionStock(p["id"]).some((o) => o.key === k && vals.includes(o.value))))
       .filter((p) => !cats || cats.includes(String(p["category_id"])) || ((p["extra_category_ids"] ?? []) as string[]).some((c) => cats.includes(c)))
@@ -1723,7 +1723,18 @@ export class FakeSupabase {
       const p = this.tables.products.find((x) => x["shop_id"] === args["p_shop_id"] && x["slug"] === args["p_slug"] && x["published"] === true);
       return json(p && this.shopPublished(args["p_shop_id"]) && p["audience_id"] && p["audience_mode"] !== "buy" && !p["audience_hide"] ? "members" : null);
     }
-    if (fn === "product_member_list") return this.productPublicList(args, this.memberAudienceIds(args));
+    if (fn === "product_member_list") {
+      // 0190: その条件の商品だけ（会員がその条件に合うときだけ）/ ふつうの一覧はショップが混ぜないと決めた条件を足さない
+      if (("p_list" in args || "p_audience" in args) && !this.appliedMigrations.includes("0190_list_exclude_audiences")) return json({ code: "PGRST202", message: "Could not find the function public.product_member_list" }, 404);
+      const aud = this.memberAudienceIds(args);
+      if (typeof args["p_audience"] === "string") return this.productPublicList(args, aud.includes(args["p_audience"]) ? [args["p_audience"]] : [], true);
+      if (args["p_list"] === true) {
+        const shop = this.tables.shops.find((x) => x["id"] === args["p_shop_id"]);
+        const ex = ((shop?.["settings"] as Row | undefined)?.["audiences_list_exclude"] ?? []) as string[];
+        return this.productPublicList(args, aud.filter((a) => !ex.includes(a)));
+      }
+      return this.productPublicList(args, aud);
+    }
     // 0123: 商品ごとのお気に入りの人数（本物は catalog か customers の項目を確かめる。test/db/favorites.test.ts）
     if (fn === "product_favorite_counts") {
       const out: Record<string, number> = {};
