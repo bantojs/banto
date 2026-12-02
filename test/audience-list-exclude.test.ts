@@ -4,6 +4,8 @@ import { BASE, Browser, appWith, memberLogin, memberMail } from "./helpers";
 import { issueTokens } from "../src/members/auth";
 import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 import { productBlocksOf, productsLine } from "../src/pages/blocks";
+import { markdownToHtml } from "../src/pages/markdown";
+import { pageEditorClient } from "../src/content/editor-client";
 
 /** 0190: 会員限定の商品をふつうの一覧に混ぜない会員の条件と、その条件の商品だけの一覧（docs/audiences.md「会員限定の商品」） */
 
@@ -134,5 +136,15 @@ describe("ふつうの一覧に混ぜない会員の条件（0190）", () => {
     expect(productsLine(b!)).toContain(`audience=${GOLD}`);
     expect(productBlocksOf("::: products audience=nope")).toEqual([]);
     expect(productBlocksOf(`::: products related=@product audience=${GOLD}`)).toEqual([]);
+  });
+
+  it("見たままの編集: 書式 → 編集の HTML（data-audience）→ 書式で audience= が残る", () => {
+    const html = markdownToHtml(`::: products audience=${GOLD} tag=vip limit=4`, { mediaBase: "https://m.example" });
+    expect(html).toContain(`data-audience="${GOLD}"`);
+    type N = { nodeType: number; nodeName: string; childNodes: N[]; textContent: string; getAttribute?: (k: string) => string | null };
+    const attrs = Object.fromEntries([...html.matchAll(/(data-[a-z-]+)="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+    const box: N = { nodeType: 1, nodeName: "DIV", childNodes: [], textContent: "", getAttribute: (k) => attrs[k] ?? null };
+    const root: N = { nodeType: 1, nodeName: "DIV", childNodes: [box], textContent: "", getAttribute: () => null };
+    expect(pageEditorClient().toMarkdown(root as never)).toBe(`::: products tag=vip audience=${GOLD} limit=4 layout=grid sort=new`);
   });
 });

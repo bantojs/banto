@@ -1033,14 +1033,17 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     var parts=[d.category?opt("category",d.category):T("products-all")];
     if(d.tag) parts.push("#"+d.tag);
     if(d.sale) parts.push(T("products-sale"));
+    if(d.audience) parts.push(T("products-audience"));
     parts.push(d.limit+" "+T("products-items"),opt("layout",d.layout),opt("sort",d.sort));
     return T("products")+" \u2014 "+parts.join("\u30fb");
   }
   function slugsOf(v){ var seen={}; return String(v||"").split(",").map(function(x){ return x.trim().toLowerCase(); }).filter(function(x){ if(!/^[a-z0-9][a-z0-9-]{0,62}$/.test(x)||seen[x]) return false; seen[x]=1; return true; }).slice(0,24).join(","); }
-  function dataOf(box){ return {from:box.getAttribute("data-from")||"",related:box.getAttribute("data-related")==="1",slugs:slugsOf(box.getAttribute("data-slugs")),category:box.getAttribute("data-category")||"",tag:box.getAttribute("data-tag")||"",sale:box.getAttribute("data-sale")==="1",limit:parseInt(box.getAttribute("data-limit")||"8",10)||8,layout:box.getAttribute("data-layout")==="scroll"?"scroll":"grid",sort:SORTS[box.getAttribute("data-sort")]?box.getAttribute("data-sort"):"new",style:box.getAttribute("data-style")||""}; }
+  function dataOf(box){ return {from:box.getAttribute("data-from")||"",related:box.getAttribute("data-related")==="1",slugs:slugsOf(box.getAttribute("data-slugs")),category:box.getAttribute("data-category")||"",tag:box.getAttribute("data-tag")||"",sale:box.getAttribute("data-sale")==="1",audience:box.getAttribute("data-audience")||"",limit:parseInt(box.getAttribute("data-limit")||"8",10)||8,layout:box.getAttribute("data-layout")==="scroll"?"scroll":"grid",sort:SORTS[box.getAttribute("data-sort")]?box.getAttribute("data-sort"):"new",style:box.getAttribute("data-style")||""}; }
   function fetchPreview(d){
     // 似た商品・記事の項目の商品は、どのページかで決まるので見本は出さない
     if(!PREVIEW||!window.fetch||d.related||d.from) return Promise.resolve(null);
+    // その会員の条件の商品だけ（0190）は、合うログイン中の会員にだけ並ぶので見本は出さない
+    if(d.audience&&!d.slugs) return Promise.resolve({audience:true});
     var q="?slugs="+encodeURIComponent(d.slugs||"")+"&category="+encodeURIComponent(d.category)+"&tag="+encodeURIComponent(d.tag)+(d.sale?"&sale=1":"")+"&limit="+d.limit+"&sort="+d.sort;
     return fetch(PREVIEW+q,{credentials:"same-origin",headers:{Accept:"application/json"}}).then(function(r){ return r.ok?r.json():null; }).catch(function(){ return null; });
   }
@@ -1049,7 +1052,8 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     target.querySelectorAll(".bp-items,.bp-note").forEach(function(x){ x.remove(); });
     if(!j) return;
     var note=el("div","bp-note");
-    if(j.unpublished) note.textContent=T("pv-unpublished");
+    if(j.audience) note.textContent=T("pv-audience");
+    else if(j.unpublished) note.textContent=T("pv-unpublished");
     else if(!j.total){ note.textContent=T("pv-none"); note.classList.add("bad"); }
     else note.textContent=T("pv-count").replace("{n}",String(j.total));
     if(withItems&&j.items&&j.items.length){
@@ -1066,6 +1070,9 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     if(d.related&&!d.slugs) box.setAttribute("data-related","1"); else box.removeAttribute("data-related");
     if(d.from) box.setAttribute("data-from",d.from); else box.removeAttribute("data-from");
     if(d.sale&&!d.related&&!d.slugs&&!d.from) box.setAttribute("data-sale","1"); else box.removeAttribute("data-sale");
+    // その会員の条件（0190）は設定の画面に欄が無いので、文字の形で書いたものを保つ（似た商品・選んだ商品・記事の項目にしたら外す）
+    var aud=d.audience!==undefined?d.audience:(box.getAttribute("data-audience")||"");
+    if(aud&&!d.related&&!d.slugs&&!d.from) box.setAttribute("data-audience",aud); else box.removeAttribute("data-audience");
     box.setAttribute("data-category",d.category); box.setAttribute("data-tag",d.tag); box.setAttribute("data-limit",String(d.limit)); box.setAttribute("data-layout",d.layout); box.setAttribute("data-sort",d.sort);
     box.textContent=""; var head=el("div",""); head.textContent=productsText(d); box.appendChild(head);
     if(sel===box) box.classList.add("is-sel");

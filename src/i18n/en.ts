@@ -3090,6 +3090,8 @@ export const en: Record<MessageKey, string> = {
   "pages.products_label_category": "Category: {v}",
   "pages.products_label_tag": "Tag: {v}",
   "pages.products_label_sale": "On sale",
+  "pages.products_label_audience": "Members of a condition only",
+  "pages.products_preview_audience": "Shown only to signed-in members who match the condition (no preview)",
   "pages.products_label_limit": "{n} items",
   "pages.products_label_items": "items",
   "pages.products_label_slugs": "{n} chosen products",

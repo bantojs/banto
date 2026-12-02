@@ -172,7 +172,7 @@ export function publicOpenapiDocument(origin: string, version: string): Record<s
             { name: "sale", in: "query", schema: { type: "string", enum: ["1", "true", "on", "0", "false", "off"] }, description: "1 でセール中（通常価格のある SKU を 1 つでも持つ）の商品だけ。0184 から（当たる前は 409 migration_required）" },
             { name: "filter.p.m.custom.season", in: "query", schema: { type: "array", items: str, maxItems: 10 }, style: "form", explode: true, description: "商品の独自項目（例は鍵 season。名前は filter.p.m.custom.<鍵>。項目の定義で「絞り込みに使う」の印を付けた公開の選択肢の項目だけ。くり返すと同じ鍵はどれか、鍵どうしはすべて、鍵は 3 つまで）。0187 から" },
             { name: "filter.v.sale", in: "query", schema: { type: "string", enum: ["1", "true", "on", "0", "false", "off"] }, description: "sale と同じ（お店の画面と同じ名前）" },
-            { name: "audience", in: "query", schema: { type: "string", format: "uuid" }, description: "その会員の条件の商品だけ（0190）。会員トークンの会員がその条件に合うときだけ商品が出る（ゲスト・合わない会員は空）。指定しない一覧からは、ショップが「ふつうの一覧に混ぜない」に選んだ条件の会員限定の商品は出ない" },
+            { name: "audience", in: "query", schema: { type: "string", format: "uuid" }, description: "その会員の条件の商品だけ（0190）。会員トークンの会員がその条件に合うときだけ商品が出る（ゲスト・合わない会員は空）。会員トークンを付けて 0190 の前なら 409 migration_required。指定しない一覧からは、ショップが「ふつうの一覧に混ぜない」に選んだ条件の会員限定の商品は出ない" },
             { name: "q", in: "query", schema: str, description: "空白で区切った語をすべて含む商品（5 語まで）。3 文字以上の語が無ければ tag・category・brand・sale と一緒のときだけ" },
             { name: "updated_since", in: "query", schema: { type: "string", format: "date-time" } },
             { name: "sort", in: "query", schema: { type: "string", enum: ["new", "updated", "price_asc", "price_desc", "name"] } },

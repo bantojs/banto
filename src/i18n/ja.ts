@@ -3097,6 +3097,8 @@ export const ja = {
   "pages.products_label_category": "カテゴリー: {v}",
   "pages.products_label_tag": "タグ: {v}",
   "pages.products_label_sale": "セール中",
+  "pages.products_label_audience": "会員の条件の商品だけ",
+  "pages.products_preview_audience": "その会員の条件に合うログイン中の会員にだけ並びます（見本は出しません）",
   "pages.products_label_limit": "{n} 件",
   "pages.products_label_items": "件",
   "pages.products_label_slugs": "選んだ商品 {n} 個",

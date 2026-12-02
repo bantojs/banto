@@ -13,7 +13,7 @@ import { describeAudience } from "../../members/audience";
 import { audiencesCacheKey } from "../../routes/audience-render";
 import { migrated } from "../../db/migration-state";
 import { LIST_EXCLUDE_MIGRATION } from "../../storefront/list-filter";
-import { updateShop } from "../../routes/admin/shop-save";
+import { NotSavedNotice, failCode, updateShop } from "../../routes/admin/shop-save";
 
 /**
  * 同梱モジュール「会員の条件」（0097_audiences、docs/audiences.md）。項目 marketing。
@@ -168,6 +168,7 @@ audiencesAdmin.get("/", requireOwner, async (c: AdminContext) => {
         </a>
       </PageHead>
       {fl ? <p class={fl.kind === "ok" ? "notice" : "error"}>{t(fl.key)}</p> : null}
+      <NotSavedNotice flash={c.req.query("flash")} />
       {customerFields(shop.settings).length === 0 ? <p class="notice">{t("aud.no_fields")}</p> : null}
       {rows.length === 0 ? (
         <p class="muted">{t("aud.none")}</p>
@@ -236,7 +237,8 @@ audiencesAdmin.post("/list-exclude", requireOwner, async (c: AdminContext) => {
   try {
     await updateShop(c, shop.id, { settings: { ...(shop.settings ?? {}), audiences_list_exclude: ids } });
   } catch (e) {
-    if (e instanceof DbError) return c.redirect(`${base(shop)}?flash=list_invalid#list-exclude`);
+    // 保存できなかった（ショップの設定は項目 settings も要る: shops の更新の行の権限）か、形が違う
+    if (e instanceof DbError) return c.redirect(`${base(shop)}?flash=${failCode(e, "list_invalid")}#list-exclude`);
     throw e;
   }
   return c.redirect(`${base(shop)}?flash=list_saved#list-exclude`);
