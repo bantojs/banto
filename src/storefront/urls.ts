@@ -75,6 +75,8 @@ export interface ListQuery {
   sale?: boolean | null | undefined;
   /** 商品の独自項目（?filter.p.m.custom.<key>= をくり返す。0187） */
   attrs?: Readonly<Record<string, readonly string[]>> | null | undefined;
+  /** その会員の条件の商品だけ（?audience=<条件の id>、0190） */
+  audience?: string | null | undefined;
   q?: string | null | undefined;
   after?: string | null | undefined;
   /** 並べ方（src/storefront/list-sort.ts。既定の new は渡さない） */
@@ -104,6 +106,7 @@ const withListQuery = (path: string, q: ListQuery) => {
   if (q.vendor) p.set("filter.p.vendor", q.vendor);
   if (q.sale) p.set("filter.v.sale", "1");
   for (const [k, vals] of Object.entries(q.attrs ?? {})) for (const v of vals) p.append(`filter.p.m.custom.${k}`, v);
+  if (q.audience) p.set("audience", q.audience);
   for (const [k, v] of [["q", q.q], ["sort", q.sort], ["after", q.after]] as const) if (v) p.set(k, v);
   const qs = p.toString();
   return qs ? `${path}?${qs}` : path;
