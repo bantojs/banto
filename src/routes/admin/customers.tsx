@@ -23,6 +23,7 @@ import { createMailer, sendMail } from "../../mail/send";
 import { moduleEnabled } from "../../modules/registry";
 import { PASSKEY_MODULE } from "../../modules/passkey";
 import { FAVORITES_MODULE } from "../../modules/favorites";
+import { CUSTOMER_COUPONS_MIGRATION, couponCursorOf, readCouponCursor, type CustomerCouponPage } from "../../coupons/customer-grants";
 import { attributeRows, attributesFromForm, customerFields, externalRef, type CustomerField } from "../../customers/fields";
 import { SearchBar, readSort, searchChips, searchHref, type SearchParams } from "./search";
 import { UUID_RE } from "../../util/cursor";
@@ -148,6 +149,8 @@ const DETAIL_FLASH: Record<string, [MessageKey, "notice" | "error"]> = {
   email_taken: ["customers.email_taken", "error"],
   email_invalid: ["customers.email_invalid", "error"],
   note_too_long: ["customers.note_too_long", "error"],
+  coupon_revoked: ["customers.coupon_revoked", "notice"],
+  coupon_revoke_failed: ["customers.coupon_revoke_failed", "error"],
   // この会員に LINE のテスト送信（0178）の結果
   line_test_ok: ["linemsg.test_ok", "notice"],
   line_test_ok_env: ["linemsg.test_ok_env", "notice"],
@@ -332,7 +335,9 @@ customers.get("/:shopId/customers/:customerId", requireOwner, async (c: AdminCon
   const r = await db.from<CustomerRow>("customers").selectOne(CUSTOMER_COLUMNS, { eq: { shop_id: shopId, id: customerId } });
   if (!r) return c.text(t("customers.not_found"), 404);
   const inquiriesOn = moduleEnabled(shop.settings, "inquiries") && can(access, "support");
-  const [orders, inquiries, providers, noticeChannel] = await Promise.all([
+  // 発行したクーポン（0191）: モジュールが ON のショップだけ。状態を問わず新しい順に 50 件、続きは ?coupons_after=
+  const couponsAfter = readCouponCursor(c.req.query("coupons_after"));
+  const [orders, inquiries, providers, noticeChannel, coupons] = await Promise.all([
     can(access, "orders") ? db.from<MemberOrderRow>("orders").select("id,number,status,total_jpy,created_at", { eq: { shop_id: shopId, customer_id: customerId }, order: "created_at.desc,id.desc", limit: 20 }) : Promise.resolve(null),
     inquiriesOn ? db.from<MemberInquiryRow>("inquiries").select("id,number,created_at", { eq: { shop_id: shopId, customer_id: customerId }, order: "created_at.desc", limit: 20 }) : Promise.resolve(null),
     // ログインの方法（LINE / Google の別だけ。取り込みで結んだかも分かるように、0168 から）
@@ -341,6 +346,11 @@ customers.get("/:shopId/customers/:customerId", requireOwner, async (c: AdminCon
     migrated({ db, cache: c.get("adapters").cache }, NOTICE_CHANNEL_MIGRATION).then((on) =>
       on ? db.from<{ notice_channel: string }>("customers").selectOne("notice_channel", { eq: { shop_id: shopId, id: customerId } }).then((x) => x?.notice_channel ?? null) : null,
     ),
+    moduleEnabled(shop.settings, "coupons")
+      ? migrated({ db, cache: c.get("adapters").cache }, CUSTOMER_COUPONS_MIGRATION).then((on) =>
+          on ? db.rpc<CustomerCouponPage>("customer_coupon_grants", { p_shop_id: shopId, p_customer_id: customerId, p_limit: 50, p_before: couponsAfter }) : null,
+        )
+      : Promise.resolve(null),
   ]);
   const fields = customerFields(shop.settings);
   const ref = externalRef(r.external_ref);
@@ -409,6 +419,7 @@ customers.get("/:shopId/customers/:customerId", requireOwner, async (c: AdminCon
               )}
             </section>
           ) : null}
+          {coupons ? <CouponsSection shopId={shop.id} self={self} page={coupons} paged={Boolean(couponsAfter)} canRevoke={can(access, "marketing")} canOrders={can(access, "orders")} /> : null}
           <form method="post" action={`${self}/note`} class="card">
             <h2>{t("customers.note")}</h2>
             <textarea name="note" rows={4} maxlength={2000} style="width:100%">
@@ -577,6 +588,80 @@ customers.post("/:shopId/customers/:customerId/note", requireOwner, async (c: Ad
     throw e;
   }
   return c.redirect(`${self}?flash=note_saved`);
+});
+
+/** 会員の詳細の「クーポン」（0191）。取り消しのボタンは「使える」ものだけ・項目 marketing の人だけ */
+function CouponsSection({ shopId, self, page, paged, canRevoke, canOrders }: { shopId: string; self: string; page: CustomerCouponPage; paged: boolean; canRevoke: boolean; canOrders: boolean }) {
+  const more = couponCursorOf(page.next);
+  return (
+    <section class="card" id="coupons">
+      <h2>{t("customers.coupons")}</h2>
+      <p class="muted">{t("customers.coupons_hint")}</p>
+      {page.items.length === 0 ? (
+        <p class="muted">{t("customers.no_coupons")}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("customers.coupon_campaign")}</th>
+              <th>{t("coupons.code")}</th>
+              <th>{t("coupons.status")}</th>
+              <th>{t("grants.expires")}</th>
+              <th>{t("customers.coupon_order")}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.items.map((g) => (
+              <tr>
+                <td>{canRevoke ? <a href={`/admin/shops/${shopId}/modules/coupons/${g.campaign.id}`}>{g.campaign.name}</a> : g.campaign.name}</td>
+                <td>
+                  <code>{g.code}</code>
+                </td>
+                <td>
+                  <span class={g.state === "available" ? "" : "muted"}>{t(`grants.status_${g.state}` as MessageKey)}</span>
+                </td>
+                <td>{g.state === "used" && g.used_at ? formatDateTime(g.used_at, { dateOnly: true }) : g.expires_at ? formatDateTime(g.expires_at) : "-"}</td>
+                <td>{g.order && canOrders ? <a href={`/admin/shops/${shopId}/orders/${g.order.id}`}>#{g.order.number}</a> : "-"}</td>
+                <td>
+                  {canRevoke && g.state === "available" ? (
+                    <form method="post" action={`${self}/coupons/${g.id}/revoke`} style="display:inline">
+                      <button type="submit" class="secondary small">
+                        {t("grants.revoke")}
+                      </button>
+                    </form>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {paged || more ? (
+        <p>
+          {paged ? <a href={`${self}#coupons`}>{t("customers.coupons_newest")}</a> : null}
+          {paged && more ? " · " : null}
+          {more ? <a href={`${self}?coupons_after=${encodeURIComponent(more)}#coupons`}>{t("customers.coupons_more")}</a> : null}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** 会員のクーポンを取り消す（0191）。読めるのは項目 customers、取り消すのは項目 marketing（DB の coupon_grant_revoke が確かめる） */
+customers.post("/:shopId/customers/:customerId/coupons/:grantId/revoke", requireOwner, async (c: AdminContext) => {
+  const shopId = param(c, "shopId");
+  const customerId = param(c, "customerId");
+  const grantId = param(c, "grantId");
+  const shop = await loadShop(c, shopId, "customers");
+  if (!shop || !UUID_RE.test(customerId) || !UUID_RE.test(grantId) || !moduleEnabled(shop.settings, "coupons")) return c.text(t("shop.not_found"), 404);
+  const self = customerPath(shopId, customerId);
+  if (!can(c.get("shopAccess"), "marketing")) return c.redirect(`${self}?error=coupon_revoke_failed#coupons`);
+  const { db } = owner(c);
+  // 取り消すのはこの会員のクーポンだけ（別の会員の id を混ぜても取り消さない）
+  const mine = await db.from<{ id: string }>("coupon_grants").selectOne("id", { eq: { shop_id: shopId, id: grantId, customer_id: customerId } });
+  const ok = mine ? await db.rpc<boolean>("coupon_grant_revoke", { p_shop_id: shopId, p_grant_id: grantId }).catch((e) => (e instanceof DbError ? false : Promise.reject(e))) : false;
+  return c.redirect(`${self}?${ok ? "flash=coupon_revoked" : "error=coupon_revoke_failed"}#coupons`);
 });
 
 /** 会員のお気に入り（同梱モジュール favorites、0123）。読めるのは項目 customers（RLS）。新しい順 */

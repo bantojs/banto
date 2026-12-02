@@ -9,6 +9,7 @@ import { AdminLayout, PageHead } from "../../routes/admin/layout";
 import { formFields, owner, param, publicBaseUrl, type AdminContext } from "../../routes/admin/context";
 import { shopHome } from "../../storefront/urls";
 import { requireOwner } from "../../routes/admin/auth";
+import { can } from "../../routes/admin/access";
 import { loadShop } from "../../routes/admin/shops";
 import { categoryOptions, loadCategories } from "../../routes/admin/categories";
 import { normalizeTags } from "../../products/tags";
@@ -563,7 +564,7 @@ couponsAdmin.get("/:campaignId", requireOwner, async (c: AdminContext) => {
       <PageHead title={row.name} />
       {f ? <p class={f.kind === "ok" ? "notice" : "error"}>{f.text}</p> : null}
       <CampaignForm fc={fc} row={row} action={`${fc.base}/${row.id}`} stats={stats[row.id] ?? { used: 0, held: 0 }} link={link} claimUrl={`${shopHome(publicBaseUrl(c), shop)}/coupons`} />
-      <GrantsSection fc={fc} row={row} grants={grants} flash={c.req.query("grants")} />
+      <GrantsSection fc={fc} row={row} grants={grants} flash={c.req.query("grants")} memberLinks={can(c.get("shopAccess"), "customers")} />
       <form method="post" action={`${fc.base}/${row.id}/delete`}>
         <p class="muted">{t("coupons.delete_hint")}</p>
         <button type="submit">{t("coupons.delete")}</button>
@@ -620,7 +621,8 @@ async function loadGrants(c: AdminContext, shopId: string, campaignId: string, a
   return { counts: Object.fromEntries(GRANT_STATUSES.map((st, i) => [st, counts[i]!])) as Record<GrantRow["status"], number>, ...splitPage(rows, (g) => g.created_at), paged: Boolean(after) };
 }
 
-function GrantsSection({ fc, row, grants, flash }: { fc: FormContext; row: CouponCampaignRow; grants: Awaited<ReturnType<typeof loadGrants>>; flash?: string }) {
+/** memberLinks: 「会員（1 人）」を会員の詳細へのリンクにする（項目 customers の人だけ、0191。名前・メールは出さない） */
+function GrantsSection({ fc, row, grants, flash, memberLinks }: { fc: FormContext; row: CouponCampaignRow; grants: Awaited<ReturnType<typeof loadGrants>>; flash?: string; memberLinks: boolean }) {
   const base = `${fc.base}/${row.id}/grants`;
   const count = (s: GrantRow["status"]) => grants.counts[s];
   const total = GRANT_STATUSES.reduce((n, st) => n + grants.counts[st], 0);
@@ -675,7 +677,7 @@ function GrantsSection({ fc, row, grants, flash }: { fc: FormContext; row: Coupo
                 <td>
                   <code>{g.code}</code>
                 </td>
-                <td>{g.customer_id ? t("grants.member") : t("grants.anyone")}</td>
+                <td>{g.customer_id ? memberLinks ? <a href={`/admin/shops/${fc.shop.id}/customers/${g.customer_id}#coupons`}>{t("grants.member")}</a> : t("grants.member") : t("grants.anyone")}</td>
                 <td>{t(`grants.status_${g.status}` as MessageKey)}</td>
                 <td>{g.expires_at ? formatDateTime(g.expires_at) : "-"}</td>
                 <td>

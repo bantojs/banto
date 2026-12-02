@@ -15,6 +15,7 @@ import { CancelError, refundPayment } from "../orders/cancel";
 import { withTrackingInfo } from "../orders/tracking";
 import { withOrderItemMedia } from "../orders/item-media";
 import { migrated, type MigrationStateDeps } from "../db/migration-state";
+import { CUSTOMER_COUPONS_MIGRATION, couponCursorOf, readCouponCursor, type CustomerCouponPage } from "../coupons/customer-grants";
 import { planLimitOf } from "../plan/limits";
 import { attachmentResponse, removeAttachments, storeAttachments } from "../modules/inquiries/attachments";
 import type { Mailer } from "../mail/send";
@@ -882,6 +883,15 @@ export class ApiService {
       p_limit: Math.min(q.limit ?? 100, 100),
       p_offset: Math.min(q.offset ?? 0, 1_000_000_000),
     });
+  };
+  /** 会員の発行済みのクーポン（0191。coupons:read、状態を問わず新しい順。注文は orders:read もあるときだけ）。続きは前の応答の cursor を after に */
+  customerCoupons = async (id: string, q: { after?: string | undefined; limit?: number | undefined } = {}) => {
+    const cid = uuidOr404(id);
+    const before = readCouponCursor(q.after);
+    if (q.after !== undefined && !before) throw new ApiError("invalid", "invalid_cursor: pass the cursor from the previous response as after", 400);
+    await this.requireMigration(CUSTOMER_COUPONS_MIGRATION);
+    const r = await this.call<CustomerCouponPage>("api_customer_coupons", { p_customer_id: cid, p_limit: q.limit ?? 50, p_before: before });
+    return { items: r.items, cursor: couponCursorOf(r.next) };
   };
   /** 会員のお気に入り（0123、新しい順）。customers:read */
   customerFavorites = async (id: string) => {
