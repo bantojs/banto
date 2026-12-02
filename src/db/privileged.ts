@@ -564,6 +564,10 @@ export interface PrivilegedDb {
   checkoutStatus(shopId: string, quoteId: string): Promise<CheckoutStatusResult>;
   /** 0180: 決済ページの ID を入れる・入れ替える（expected が今の ID と同じときだけ、最初は null）。入れたら true */
   reservationSetPaymentSession(reservationId: string, shopId: string, session: PaymentSessionRef, expected: string | null): Promise<boolean>;
+  /** 0189: Stripe Connect の決済ページとそれを作ったアカウントを予約に残す（未確定でまだ無い予約だけ。残せたら true） */
+  reservationSetStripeSession(reservationId: string, shopId: string, account: string, sessionId: string): Promise<boolean>;
+  /** 0189: 予約の決済ページとそれを作った Stripe の接続済みアカウント（無ければ null） */
+  reservationStripeSession(reservationId: string, shopId: string): Promise<{ account: string; session: string } | null>;
   /** 0180: お支払いに戻るための予約（照会の quote か、会員の予約 id）。0181 から署名した券の予約 id だけでも */
   reservationPaymentGet(shopId: string, by: { quoteId: string } | { reservationId: string; customerId: string; epoch: number } | { reservationId: string }): Promise<ReservationPayment | null>;
   /** 0181: 24 時間たった未払いの KOMOJU の予約に checkout.payment_pending を積む（積んだ数） */
@@ -949,6 +953,12 @@ export function createPrivilegedDb(opts: PrivilegedDbOptions): PrivilegedDb {
       return rows[0]?.stripe_account_id ?? null;
     },
     checkoutStatus: (shopId, quoteId) => rpc<CheckoutStatusResult>("checkout_status", { p_shop_id: shopId, p_quote_id: quoteId }),
+    reservationSetStripeSession: async (reservationId, shopId, account, sessionId) =>
+      (await rpc<boolean>("reservation_set_stripe_session", { p_reservation_id: reservationId, p_shop_id: shopId, p_account: account, p_session: sessionId })) === true,
+    reservationStripeSession: async (reservationId, shopId) => {
+      const r = await rpc<{ account?: unknown; session?: unknown } | null>("reservation_stripe_session", { p_reservation_id: reservationId, p_shop_id: shopId });
+      return r && typeof r.account === "string" && typeof r.session === "string" ? { account: r.account, session: r.session } : null;
+    },
     reservationSetPaymentSession: (reservationId, shopId, session, expected) =>
       rpc<boolean>("reservation_set_payment_session", { p_reservation_id: reservationId, p_shop_id: shopId, p_session: session, p_expected: expected }),
     reservationPaymentGet: (shopId, by) =>
