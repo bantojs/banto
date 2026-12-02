@@ -22,7 +22,7 @@ import { addsFrom, changeFrom, updatesFrom, usesLinePosition } from "../../cart/
 import { cartObject } from "../../themes/liquid/objects";
 import { openJson } from "../../util/signed";
 import { categoryPath, categoryTree } from "../../products/categories";
-import { productFields, publicAttributes } from "../../products/fields";
+import { filterFields, productFields, publicAttributes } from "../../products/fields";
 import { resolveTheme } from "../../themes";
 import type { CartLine, ThemeContext } from "../../themes/types";
 import { t, tf, type MessageKey } from "../../i18n";
@@ -467,22 +467,23 @@ storefront.get("/:shop", async (c: Ctx) => {
 storefront.get("/:shop/products", async (c: Ctx) => {
   const s = await scope(c);
   if (!s) return notFound(c);
-  return listResponse(c, s, listQueryOf(c));
+  return listResponse(c, s, listQueryOf(c, s));
 });
 
 /** カテゴリーの一覧（/categories/<カテゴリー>、子のカテゴリーの商品も含む）。?tag= ?q= ?after= も付けられる */
 storefront.get("/:shop/categories/:category", async (c: Ctx) => {
   const s = await scope(c);
   if (!s) return notFound(c);
-  return listResponse(c, s, { ...listQueryOf(c), category: param(c, "category") });
+  return listResponse(c, s, { ...listQueryOf(c, s), category: param(c, "category") });
 });
 
 /**
  * 一覧の条件（タグは 50 文字まで・5 つまで、検索の語は 100 文字まで。文字で数える。UTF-16 の単位で切ると絵文字の途中で切れる）。
  * タグをくり返すとすべてを持つ商品、価格は ?filter.v.price.gte= / lte=（0150、src/storefront/list-filter.ts）
  */
-function listQueryOf(c: Ctx): ListOpts {
-  const filter = listFilterOf(c.req.queries());
+function listQueryOf(c: Ctx, s: ShopScope): ListOpts {
+  // 独自項目（0187）は、定義で「絞り込みに使う」の印を付けた公開の選択肢の項目だけ読む
+  const filter = listFilterOf(c.req.queries(), filterFields(productFields(s.shop.settings)).map((f) => f.key));
   const q = [...(c.req.query("q") ?? "").trim()].slice(0, 100).join("");
   const after = c.req.query("after") || "";
   // 並べ方（?sort=、Shopify のテーマの ?sort_by= も読む）。既定の新しい順は持たない
@@ -525,6 +526,7 @@ async function listResponse(c: Ctx, s: ShopScope, o: ListOpts): Promise<Response
       ...(list.priceRange !== undefined ? { priceRange: list.priceRange } : {}),
       optionFacets: list.optionFacets,
       vendors: list.vendors,
+      attrFacets: list.attrFacets,
       ...(list.saleCount !== undefined ? { saleCount: list.saleCount } : {}),
       ...(o.q ? { search: { q: o.q, performed: list.searchable } } : {}),
       top: Boolean(o.top),
@@ -554,6 +556,8 @@ interface ListingData {
   optionFacets: { key: string; label: string; values: { value: string; count: number }[] }[];
   /** ブランドの絞り込みの候補（0162 の後。ブランドと商品の数、多い順） */
   vendors: { brand: string; count: number }[];
+  /** 独自項目の絞り込みの候補（0187 の後。鍵ごと、表示名つき） */
+  attrFacets: { key: string; label: string; values: { value: string; count: number }[] }[];
   /** セール中の公開の商品の数（0184 の後。無ければセール中の欄を出さない） */
   saleCount?: number;
   q?: string;
@@ -570,21 +574,29 @@ interface ListingData {
   link: (cursor: string | null) => string;
 }
 
+/** 件数の attrs（鍵 × 値）→ 絞り込みに使う項目ごとの候補（定義の順、件数のある値だけ。選んでいる値が件数に無ければ呼び手が足す） */
+function attrFacetsOf(rows: readonly { key: string; value: string; count: number }[] | undefined, fields: readonly { key: string; label: string }[], selected?: Record<string, string[]>): { key: string; label: string; values: { value: string; count: number }[] }[] {
+  // 件数の無い項目は出さない（選んでいるものは、外せるように出す）
+  return fields
+    .map((f) => ({ key: f.key, label: f.label, values: (rows ?? []).filter((r) => r.key === f.key).map((r) => ({ value: r.value, count: r.count })) }))
+    .filter((g) => g.values.length > 0 || (selected?.[g.key]?.length ?? 0) > 0);
+}
+
 /** 商品の一覧の材料（お店のトップ・すべての商品・カテゴリーの一覧・商品一覧のひな形のプレビューで同じ） */
 async function listingData(s: ShopScope, q: { categories: CategoryRow[]; category?: CategoryRow; filter: ListFilter; q?: string; after?: string; sort?: ProductSort; top: boolean; count: boolean }): Promise<ListingData | null> {
   const f = q.filter;
   // 3 文字以上の語が無ければ、カテゴリー・タグでも絞っていなければ探さない（インデックスが効かず全件を見るため。0161 の q_too_short）
-  const searchable = !searchTooShort(q.q) || Boolean(f.tags.length > 0 || q.category || f.vendor || f.sale);
-  const query = { tags: f.tags, ...(f.vendor ? { brand: f.vendor } : {}), ...(f.sale ? { sale: true } : {}), ...(f.priceMin !== undefined ? { priceMin: f.priceMin } : {}), ...(f.priceMax !== undefined ? { priceMax: f.priceMax } : {}), ...(f.options ? { options: f.options } : {}), category: q.category?.slug, ...(q.q && searchable ? { q: q.q } : {}), ...(q.sort ? { sort: q.sort } : {}), limit: STORE_PAGE_SIZE };
+  const searchable = !searchTooShort(q.q) || Boolean(f.tags.length > 0 || q.category || f.vendor || f.sale || f.attrs);
+  const query = { tags: f.tags, ...(f.audience ? { audience: f.audience } : {}), ...(f.vendor ? { brand: f.vendor } : {}), ...(f.sale ? { sale: true } : {}), ...(f.attrs ? { attrs: f.attrs } : {}), ...(f.priceMin !== undefined ? { priceMin: f.priceMin } : {}), ...(f.priceMax !== undefined ? { priceMax: f.priceMax } : {}), ...(f.options ? { options: f.options } : {}), category: q.category?.slug, ...(q.q && searchable ? { q: q.q } : {}), ...(q.sort ? { sort: q.sort } : {}), limit: STORE_PAGE_SIZE };
   const empty: ProductListPage = { items: [], total: 0, totalCapped: false, limit: STORE_PAGE_SIZE, offset: 0, nextOffset: null, nextCursor: null };
-  const [page, facets] = await Promise.all([searchable ? s.sf.productPage(s.shop, query, q.categories, { cursor: q.after, ...(q.count ? { count: true } : {}) }) : Promise.resolve(empty), s.sf.productFacets(s.shop, q.categories)]);
+  const [page, facets] = await Promise.all([searchable ? s.sf.productPage(s.shop, query, q.categories, { cursor: q.after, listing: true, ...(q.count ? { count: true } : {}) }) : Promise.resolve(empty), s.sf.productFacets(s.shop, q.categories)]);
   if (!page) return null;
   // 0150 の前は、使えた絞り込み（最初のタグ）だけを選んでいることにする（画面と URL を一覧の中身と合わせる）
   // ブランドは 0058 からの p_brand なので、どの DB でも効く
   const base: ListFilter = page.filtersIgnored ? { tags: f.tags.slice(0, 1), ...(f.vendor ? { vendor: f.vendor } : {}), ...(f.sale ? { sale: true } : {}) } : f;
   // 0153・0184 の前は、その絞り込みを選んでいないことにする
-  const used: ListFilter = { ...(page.optionsIgnored ? { ...base, options: undefined } : base), ...(page.saleIgnored ? { sale: undefined } : {}) };
-  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, sale: used.sale, q: q.q };
+  const used: ListFilter = { ...(page.optionsIgnored ? { ...base, options: undefined } : base), ...(page.saleIgnored ? { sale: undefined } : {}), ...(page.attrsIgnored || page.filtersIgnored ? { attrs: undefined } : {}) };
+  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, sale: used.sale, attrs: used.attrs, audience: used.audience, q: q.q };
   // ページ送りは並べ方を保つ。canonical（path）は並べ方を外す（並べ替えただけの同じ一覧を別のページにしない）
   const link = (cursor: string | null) => listUrl(s.ctx.shopPath, { ...cond, sort: q.sort, after: cursor });
   const path = q.top && !q.after ? "" : listUrl("", cond);
@@ -599,6 +611,8 @@ async function listingData(s: ShopScope, q: { categories: CategoryRow[]; categor
     ...(facets.price_max !== undefined ? { priceRange: { max: facets.price_max } } : {}),
     optionFacets: optionFacetsOf(facets.options, (k) => optionLabel(optionNamesOf(s.shop.option_names), k)),
     vendors: facets.brands ?? [],
+    // 絞り込みに使う独自項目の候補（0187。表示名は項目の定義から、定義の順）
+    attrFacets: attrFacetsOf(facets.attrs, filterFields(productFields(s.shop.settings)), used.attrs),
     // セール中の商品が 1 つも無ければ、選んでいるとき以外は欄を出さない（既定のテーマ・Liquid の collection.filters で同じ）
     ...(facets.sale !== undefined && (facets.sale > 0 || used.sale) ? { saleCount: facets.sale } : {}),
     ...(q.q ? { q: q.q } : {}),
@@ -621,6 +635,7 @@ function listProps(s: ShopScope, d: ListingData) {
     ...(d.priceRange ? { priceRange: d.priceRange } : {}),
     ...(d.optionFacets.length > 0 ? { optionFacets: d.optionFacets } : {}),
     ...(d.vendors.length > 0 ? { vendors: d.vendors } : {}),
+    ...(d.attrFacets.length > 0 ? { attrFacets: d.attrFacets } : {}),
     ...(d.saleCount !== undefined ? { saleCount: d.saleCount } : {}),
     ...(d.q ? { q: d.q } : {}),
     ...(d.top ? { top: true } : {}),
@@ -652,7 +667,7 @@ async function collectionResponse(c: Ctx, s: ShopScope, d: ListingData, o: Rende
     for (const [k, node] of Object.entries(listParts(props))) parts[k] = node === null ? "" : String(node);
     const page: PageRow = { ...layout, title: d.category ? d.category.name : t("store.all_products"), seo_title: null, seo_description: d.category ? categoryMetaDescription(d.category.description) : null, image_url: null };
     // テーマに snippets/part-<部品> があれば、その部品はテーマの見た目で（無ければ既定のまま）
-    const values = collectionPartValues(c, s, { page: d.page, ...(d.category ? { category: d.category } : {}), filter: d.filter, ...(d.priceRange ? { priceRange: d.priceRange } : {}), optionFacets: d.optionFacets, vendors: d.vendors, ...(d.saleCount !== undefined ? { saleCount: d.saleCount } : {}), tags: d.facets.tags, link: d.link, ...(d.after ? { after: d.after } : {}), ...(d.q ? { q: d.q } : {}), ...(d.sort ? { sort: d.sort } : {}) });
+    const values = collectionPartValues(c, s, { page: d.page, ...(d.category ? { category: d.category } : {}), filter: d.filter, ...(d.priceRange ? { priceRange: d.priceRange } : {}), optionFacets: d.optionFacets, vendors: d.vendors, attrFacets: d.attrFacets, ...(d.saleCount !== undefined ? { saleCount: d.saleCount } : {}), tags: d.facets.tags, link: d.link, ...(d.after ? { after: d.after } : {}), ...(d.q ? { q: d.q } : {}), ...(d.sort ? { sort: d.sort } : {}) });
     const themed = themeLayoutParts(c, s, lt, { body: view.body, names: COLLECTION_PARTS, defaults: only(parts), values, title: page.title, path: d.path, categories: d.categories });
     const res = renderContentPage(c, s, lt, { page, html: `<style>${CURRENT_CSS}</style>` + fillCurrent(doc, themed), categories: d.categories, blocks, cards, ablocks, acards, apps, appCards, path: d.path, lead: true, ...(d.after || d.q || filterNoindex(d.filter) ? { noindex: true } : {}) });
     if (res) return res;

@@ -33,7 +33,12 @@ export interface ProductField {
   public: boolean;
   /** 一覧のカードにも出すか（0121、公開の項目だけ。一覧が重くならないよう選んだものだけ） */
   card?: boolean;
+  /** お店の一覧の絞り込みに使うか（0187、公開の選択肢の項目だけ。?filter.p.m.custom.<key>=） */
+  filter?: boolean;
 }
+
+/** 一覧の絞り込みに使う項目（0187。定義で filter を付けた公開の選択肢の項目。DB の banto_attr_filter_keys と同じ決まり） */
+export const filterFields = (fields: readonly ProductField[]): ProductField[] => fields.filter((f) => f.filter === true && f.public && f.type === "select");
 
 const KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
 /** 前後の空白を落として n 文字（コードポイント）まで。DB の banto_field_defs_norm（0145）と同じ数え方（サロゲートの組を割らない） */
@@ -59,7 +64,7 @@ export function fieldDefinitions(raw: unknown, opts: { publicDefault?: boolean }
     const label = typeof o["label"] === "string" && o["label"].trim() ? clip(o["label"], 60) : key;
     const options = type === "select" && Array.isArray(o["options"]) ? o["options"].filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => clip(x, 60)).slice(0, 50) : undefined;
     const pub = opts.publicDefault === false ? o["public"] === true : o["public"] !== false;
-    out.push({ key, label, type, ...(options ? { options } : {}), public: pub, ...(pub && o["card"] === true ? { card: true } : {}) });
+    out.push({ key, label, type, ...(options ? { options } : {}), public: pub, ...(pub && o["card"] === true ? { card: true } : {}), ...(pub && type === "select" && o["filter"] === true ? { filter: true } : {}) });
     if (out.length >= MAX_FIELDS) break;
   }
   return out;
@@ -90,6 +95,7 @@ export function parseFieldRows(input: string): Record<string, unknown>[] {
         options: options ? options.split("/") : undefined,
         public: !flags.includes("private"),
         ...(flags.includes("card") ? { card: true } : {}),
+        ...(flags.includes("filter") ? { filter: true } : {}),
       };
     });
 }
@@ -153,13 +159,15 @@ export function fieldRowsFromForm(form: Record<string, string | undefined>): { r
       ...(options.length ? { options } : {}),
       public: vis !== "private",
       ...(vis === "card" ? { card: true } : {}),
+      // 絞り込みに使う（0187）。公開の選択肢の項目だけ（fieldDefinitions も同じ決まりで落とす）
+      ...(form[`f_filter_${i}`] === "on" && type === "select" && vis !== "private" ? { filter: true } : {}),
     });
   }
   return { rows, invalid };
 }
 
 export function formatFieldDefinitions(fields: ProductField[]): string {
-  return fields.map((f) => [f.key, f.label, f.type, (f.options ?? []).join("/"), f.public ? (f.card ? "card" : "") : "private"].join(" | ").replace(/( \| )+$/, "")).join("\n");
+  return fields.map((f) => [f.key, f.label, f.type, (f.options ?? []).join("/"), f.public ? [f.card ? "card" : "", f.filter ? "filter" : ""].filter(Boolean).join(" ") : "private"].join(" | ").replace(/( \| )+$/, "")).join("\n");
 }
 
 /** 入力値（管理画面のフォーム or API）→ 保存する値。定義に無いキーと、型に合わない値は捨てる。image はこのショップの画像の置き場（mediaBase）のものだけ */

@@ -4,7 +4,7 @@
  */
 import { publicShipping } from "../commerce/shipping";
 import { searchQueryForDb, searchTooShort } from "./search-words";
-import { LIST_FILTERS_MIGRATION, LIST_OPTIONS_MIGRATION, LIST_SALE_MIGRATION } from "./list-filter";
+import { ATTR_FILTER_MIGRATION, LIST_EXCLUDE_MIGRATION, LIST_FILTERS_MIGRATION, LIST_OPTIONS_MIGRATION, LIST_SALE_MIGRATION } from "./list-filter";
 import type { CareView } from "../care-labels/care";
 import type { CacheAdapter } from "../adapters/types";
 import type { DbClient } from "../db/client";
@@ -325,7 +325,11 @@ export class StorefrontData {
    * （0058 の product_public_list、問い合わせ 1 回）。
    * categories はカテゴリーで絞るときだけ要る（子孫まで広げるため）。cursor は前のページの nextCursor。形が違えば null を返す。
    */
-  async productPage(shop: PublicShop, query: ProductQuery, categories: CategoryRow[], opts: { cursor?: string; count?: boolean } = {}): Promise<ProductListPage | null> {
+  /**
+   * opts.listing: ふつうの一覧（すべての商品・検索・カテゴリー・タグ・絞り込み、ヘッドレスの一覧）として読む。会員の読み取りで、ショップが
+   * 「ふつうの一覧に混ぜない」に選んだ会員の条件の商品を足さない（0190）。本文の「商品を並べる」などは渡さない（今までどおり足す）
+   */
+  async productPage(shop: PublicShop, query: ProductQuery, categories: CategoryRow[], opts: { cursor?: string; count?: boolean; listing?: boolean } = {}): Promise<ProductListPage | null> {
     const sort = query.sort ?? "new";
     const limit = Math.min(PRODUCT_PAGE_MAX, Math.max(1, Math.floor(query.limit ?? PRODUCT_PAGE_MAX)));
     const cursor = opts.cursor ? readCursor(opts.cursor, sort) : undefined;
@@ -337,16 +341,25 @@ export class StorefrontData {
     // タグ 2 つ以上・価格は 0150 から。当たる前は最初のタグだけで絞る（filtersIgnored。お店の画面は絞らないまま描き、公開 API は 409）
     const tags = [...new Set([...(query.tag ? [query.tag] : []), ...(query.tags ?? [])])];
     const wantsOptions = Boolean(query.options && Object.keys(query.options).length > 0);
-    const wants = tags.length > 1 || query.priceMin !== undefined || query.priceMax !== undefined || wantsOptions;
+    const wantsAttrs = Boolean(query.attrs && Object.keys(query.attrs).length > 0);
+    const wants = tags.length > 1 || query.priceMin !== undefined || query.priceMax !== undefined || wantsOptions || wantsAttrs;
     // 選択肢は 0153 から（0150 の上に足した引数）。0153 があれば 0150 もある
     const optionsOk = wantsOptions && (await this.migratedTo(LIST_OPTIONS_MIGRATION));
     const filters = wants && (optionsOk || (await this.migratedTo(LIST_FILTERS_MIGRATION)));
     // セール中は 0184 から（当たる前は絞らずに描き、公開 API は 409）。0184 の引数は 0153 の上に足した
     const saleOk = Boolean(query.sale) && (await this.migratedTo(LIST_SALE_MIGRATION));
+    // 独自項目は 0187 から（0184 の上に足した引数。0187 があれば 0184 もある）
+    const attrsOk = wantsAttrs && (await this.migratedTo(ATTR_FILTER_MIGRATION));
     // 0184 の前は、セール中で絞ったことにして短い検索の語を DB に渡さない（DB は q_too_short で断る）。絞らない一覧の空のページで返す
     if (query.sale && !saleOk && searchTooShort(query.q) && !(query.tags?.length || query.tag || query.category || query.brand)) {
       return { items: [], total: 0, totalCapped: false, limit, offset, nextOffset: null, nextCursor: null, saleIgnored: true };
     }
+    // その会員の条件の商品だけの一覧（0190）: 会員の読み取りの経路だけ（DB が会員がその条件に合うかを確かめる）。ゲスト・0190 の前は空
+    const excludeReady = this.reader !== null && (query.audience !== undefined || opts.listing === true) && (await this.migratedTo(LIST_EXCLUDE_MIGRATION));
+    if (query.audience !== undefined && !excludeReady) {
+      return { items: [], total: 0, totalCapped: false, limit, offset, nextOffset: null, nextCursor: null, ...(this.reader !== null ? { audienceIgnored: true } : {}) };
+    }
+    const memberArgs = excludeReady ? (query.audience !== undefined ? { p_audience: query.audience } : { p_list: true }) : {};
     const args = {
       p_shop_id: shop.id,
       p_sort: sort,
@@ -357,6 +370,7 @@ export class StorefrontData {
       ...(filters ? { p_tags: tags, p_price_min: query.priceMin ?? null, p_price_max: query.priceMax ?? null } : {}),
       ...(optionsOk ? { p_options: query.options } : {}),
       ...(saleOk ? { p_sale: true } : {}),
+      ...(attrsOk ? { p_attrs: query.attrs } : {}),
       // 無いカテゴリーなら 0 件（全件を返さない）
       p_category_ids: query.category ? (cat ? [...descendantIds(categories, cat.id)] : []) : null,
       p_brand: query.brand ?? null,
@@ -375,7 +389,7 @@ export class StorefrontData {
     const hit = cacheable ? await this.cache.get<ProductListPage>(key) : null;
     if (hit) return hit;
     type ListResult = { items: ListItem[]; next: { k: string | number; id: string } | null; total?: number; total_capped?: boolean };
-    const r = reader ? ((await reader.list(args)) as ListResult) : await this.db.rpc<ListResult>("product_public_list", args);
+    const r = reader ? ((await reader.list({ ...args, ...memberArgs })) as ListResult) : await this.db.rpc<ListResult>("product_public_list", args);
     const saleDates = await this.saleDatesFor(r.items);
     const items = r.items.map((x) => ({ ...summaryOf(x), ...(saleDates ? { saleDates } : {}) }));
     const out: ProductListPage = {
@@ -389,6 +403,7 @@ export class StorefrontData {
       ...(wants && !filters ? { filtersIgnored: true } : {}),
       ...(wantsOptions && !optionsOk ? { optionsIgnored: true } : {}),
       ...(query.sale && !saleOk ? { saleIgnored: true } : {}),
+      ...(wantsAttrs && !attrsOk ? { attrsIgnored: true } : {}),
     };
     if (cacheable) await this.cache.set(key, out, this.ttl);
     return out;
@@ -895,6 +910,10 @@ export interface ProductQuery {
   brand?: string;
   /** セール中（通常価格のある SKU を 1 つでも持つ）の商品だけ（0184） */
   sale?: boolean;
+  /** 商品の独自項目（鍵 → 値。同じ鍵はどれか、鍵どうしはすべて。0187。鍵は絞り込みに使う項目だけを渡すこと） */
+  attrs?: Readonly<Record<string, readonly string[]>>;
+  /** その会員の条件の商品だけ（条件の id、0190）。ログイン中の会員がその条件に合うときだけ商品が出る（ゲスト・合わない会員は空） */
+  audience?: string;
   /** 名前・説明・タグの部分一致（大文字小文字を区別しない） */
   q?: string;
   /** この時刻より後に更新された商品だけ（連携側のキャッシュ更新用） */
@@ -937,6 +956,10 @@ export interface ProductListPage {
   optionsIgnored?: boolean;
   /** セール中を求めたが 0184 の前で絞らなかった */
   saleIgnored?: boolean;
+  /** 独自項目を求めたが 0187 の前で絞らなかった */
+  attrsIgnored?: boolean;
+  /** その会員の条件の商品だけの一覧を、0190 の前なので出せなかった（会員の読み取りのときだけ。公開 API は 409） */
+  audienceIgnored?: boolean;
 }
 
 export interface ProductFacets {
@@ -951,6 +974,8 @@ export interface ProductFacets {
   brands?: { brand: string; count: number }[];
   /** セール中の公開の商品の数（0184 から。無ければ 0184 の前） */
   sale?: number;
+  /** 絞り込みに使う独自項目の鍵 × 値ごとの公開の商品の数（0187 から。鍵ごとに多い順に 50 まで） */
+  attrs?: { key: string; value: string; count: number }[];
 }
 
 /** ゲストの商品ページを 1 回で読む関数（product_public_page） */
