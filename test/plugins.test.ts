@@ -338,11 +338,11 @@ describe("Amazon Pay の IPN のトピックの許可", () => {
 });
 
 describe("Amazon Pay の IPN の知らせ（Webhook と同じ読み方）", () => {
-  it("12 桁でないアカウント ID・空白とカンマだけは、許可が無いのと同じに数える", async () => {
+  it("12 桁でないアカウント ID・空白とカンマだけ・形の違う ARN（トピックの名前だけなど）は、許可が無いのと同じに数える", async () => {
     const sb = new FakeSupabase();
     const owner = sb.addUser("o@example.com", "password-123", { owner: true });
     const shop = sb.addShop(owner.id, { slug: "s", name: "S", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c" });
-    for (const vars of [{ AMAZON_PAY_IPN_TOPIC_ACCOUNTS: "12345" }, { AMAZON_PAY_IPN_TOPIC_ARNS: " , " }]) {
+    for (const vars of [{ AMAZON_PAY_IPN_TOPIC_ACCOUNTS: "12345" }, { AMAZON_PAY_IPN_TOPIC_ARNS: " , " }, { AMAZON_PAY_IPN_TOPIC_ARNS: "arn:aws:sns:us-west-2:12345:typo" }, { AMAZON_PAY_IPN_TOPIC_ARNS: "A75P1MG8VMU51AX0S09R4QOBPH" }]) {
       const b = await Browser.loggedIn(appWith(sb, vars), "o@example.com", "password-123");
       expect(await (await b.get(`/admin/shops/${shop.id}/plugins`)).text()).toContain("IPN（Amazon Pay からの支払いの通知）を受け付けていません");
     }

@@ -16,7 +16,7 @@ import { PREFECTURES, describeShipping, freeShippingProgress, freeShippingTarget
 import type { AddressFormValues, CartLine } from "../themes/types";
 import { PrivilegedRpcError, type PrivilegedDb, type ReserveLimits } from "../db/privileged";
 import { migrated, type MigrationStateDeps } from "../db/migration-state";
-import { StripeError, type StripeClient } from "../payments/stripe";
+import { STRIPE_RESERVATION_ACCOUNT_MIGRATION, StripeError, type StripeClient } from "../payments/stripe";
 import { KomojuError, PAYMENT_RESUME_MIGRATION, parsePaymentTypes, reservationSeconds, type createKomojuClient } from "../plugins/komoju";
 import { amazonPayConfigured } from "../plugins/amazon_pay";
 import { AMAZON_PAY_URL_MAX, sealAmazonPayTicket } from "../payments/amazon-pay";
@@ -960,6 +960,13 @@ export async function placeOrder(deps: PlaceOrderDeps, input: PlaceOrderInput): 
       if (!deps.stripe) throw new Error("stripe not configured");
       // Connect の接続先 ID はお客様の画面には渡さない（0028）。決済ページを作るこの場で service_role が読む
       const account = deps.setup.stripe === "connect" ? await deps.privileged.shopStripeAccount(shop.id) : null;
+      // 決済ページを作るアカウントを予約に残す（0189）。接続先を変えた直後に届いた前のアカウントの通知でも、ふつうの確定の道を通すため
+      // （src/routes/webhooks/stripe.ts）。決済ページを作る前に残す（通知が先に届かないように）。残せなくても支払いは進める（今までの判定に戻るだけ）
+      if (account && deps.migrationState && (await migrated(deps.migrationState, STRIPE_RESERVATION_ACCOUNT_MIGRATION))) {
+        await deps.privileged
+          .reservationSetStripeAccount(reservationId, shop.id, account)
+          .catch((e) => console.error("[banto] checkout: could not keep the stripe account on the reservation:", e instanceof Error ? e.message : e));
+      }
       // 値引きは Banto が判定した額のクーポンとして渡す（方式 A。docs/knowledge/09-coupons.md）
       const couponId = discount.total > 0 ? await deps.stripe.ensureCoupon(account, discount.total, discountLabel(discount)) : undefined;
       const session = await deps.stripe.createCheckoutSession(account, {

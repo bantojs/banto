@@ -4961,6 +4961,17 @@ export class FakeSupabase {
       });
     }
     // 0180: お支払いに戻る（本物は test/db/payment-resume.test.ts）
+    // 0189: Stripe Connect の決済ページを作ったアカウント
+    if (fn === "reservation_set_stripe_account") {
+      const r = this.tables.reservations.find((x) => x["id"] === args["p_reservation_id"] && x["shop_id"] === args["p_shop_id"] && x["status"] === "pending");
+      if (!r || r["stripe_account"]) return json(false);
+      r["stripe_account"] = args["p_account"];
+      return json(true);
+    }
+    if (fn === "reservation_stripe_account") {
+      const r = this.tables.reservations.find((x) => x["id"] === args["p_reservation_id"] && x["shop_id"] === args["p_shop_id"]);
+      return json(r?.["stripe_account"] ?? null);
+    }
     if (fn === "reservation_set_payment_session") {
       const r = this.tables.reservations.find((x) => x["id"] === args["p_reservation_id"] && x["shop_id"] === args["p_shop_id"] && x["status"] === "pending");
       const cur = (r?.["payment_session"] as { id?: string } | undefined)?.id ?? null;

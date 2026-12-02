@@ -47,6 +47,7 @@ export const IPN_TOPIC_LOG_PER_MINUTE = 5;
 const ACCOUNT_RE = /^\d{12}$/;
 const topicLog = { start: 0, count: 0 };
 let warnedAccounts = false;
+let warnedArns = false;
 
 function listSetting(cfg: ConfigAdapter, name: string): string[] {
   return (cfg.get(name) ?? "")
@@ -55,9 +56,17 @@ function listSetting(cfg: ConfigAdapter, name: string): string[] {
     .filter((s) => s !== "");
 }
 
-/** 許すトピックの設定（ARN そのものと AWS のアカウント ID）。アカウント ID の形が違うものは使わず、1 度だけ知らせる */
+/**
+ * 許すトピックの設定（ARN そのものと AWS のアカウント ID）。ARN・アカウント ID の形が違うものは使わず、1 度だけ知らせる
+ * （打ち間違いの値だけが入っていると、どの通知とも合わないのに「設定はある」に見えてしまうため。管理画面の知らせもこの結果で判定する）
+ */
 export function ipnTopicAllowlist(cfg: ConfigAdapter): { arns: string[]; accounts: string[] } {
-  const arns = listSetting(cfg, "AMAZON_PAY_IPN_TOPIC_ARNS");
+  const rawArns = listSetting(cfg, "AMAZON_PAY_IPN_TOPIC_ARNS");
+  const arns = rawArns.filter((a) => snsTopicArn(a) !== null);
+  if (arns.length !== rawArns.length && !warnedArns) {
+    warnedArns = true;
+    console.warn("[banto] amazon-pay ipn: AMAZON_PAY_IPN_TOPIC_ARNS has entries that are not SNS topic ARNs (arn:aws:sns:<region>:<account>:<name>); they are ignored");
+  }
   const raw = listSetting(cfg, "AMAZON_PAY_IPN_TOPIC_ACCOUNTS");
   const accounts = raw.filter((a) => ACCOUNT_RE.test(a));
   if (accounts.length !== raw.length && !warnedAccounts) {
