@@ -267,3 +267,6 @@ export function createStripeClient(opts: StripeClientOptions): StripeClient {
       }),
   };
 }
+
+/** 0189: Stripe Connect の決済ページを作ったアカウントを予約に残す（src/commerce/checkout.ts が書き、Webhook が読む） */
+export const STRIPE_RESERVATION_ACCOUNT_MIGRATION = "0189_stripe_reservation_account";
