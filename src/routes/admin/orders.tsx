@@ -20,6 +20,8 @@ import { orderTaxBreakdown } from "../../commerce/tax";
 import { moduleEnabled } from "../../modules/registry";
 import { RECEIPT_MODULE, adminReceipt } from "../../modules/receipt/admin";
 import { receiptAvailable } from "../../modules/receipt/data";
+import { adminPackingSlip, packingSlipResponse, type SlipOrderRow } from "../../modules/packing-slip/admin";
+import { PACKING_SLIP_MAX, PACKING_SLIP_MODULE } from "../../modules/packing-slip/render";
 import { PAYMENT_STATUS_MIGRATION, cancellable, payable, shippable, unpaid } from "../../orders/payment";
 import { deliveryText } from "../../modules/delivery-time";
 import { TRACKING_CARRIERS, carrierLabel, isTrackingCarrier, normalizeTracking, trackingUrl } from "../../orders/tracking";
@@ -228,6 +230,11 @@ orders.get("/:shopId/orders", requireOwner, async (c: AdminContext) => {
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("order.list")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("order.list") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "orders" }}>
       <PageHead title={t("order.list")}>
+        {moduleEnabled(shop.settings, PACKING_SLIP_MODULE) && rows.length > 0 ? (
+          <a class="btn secondary" href={`/admin/shops/${shop.id}/packing-slips${searchHref("", { ...params, ...(after ? { after: c.req.query("after") ?? "" } : {}) })}`} target="_blank" rel="noopener">
+            {t("slip.print_list")}
+          </a>
+        ) : null}
         <a class="btn secondary" href={`/admin/shops/${shop.id}/orders.csv${query}`}>
           {chips.length > 0 || params["q"] ? t("search.csv_filtered") : t("order.csv")}
         </a>
@@ -417,6 +424,11 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
         }
         sub={`${t("order.detail")} · ${fmtDate(order.created_at)}`}
       >
+        {moduleEnabled(shop.settings, PACKING_SLIP_MODULE) && ["paid", "pending", "shipped"].includes(order.status) ? (
+          <a class="btn secondary" href={`${base}/packing-slip`} target="_blank" rel="noopener">
+            {t("slip.get")}
+          </a>
+        ) : null}
         {moduleEnabled(shop.settings, RECEIPT_MODULE) && receiptAvailable(order) ? (
           <a class="btn secondary" href={`${base}/receipt`} target="_blank" rel="noopener">
             {t("receipt.get")}
@@ -669,6 +681,20 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
 
 // 領収書（同梱モジュール receipt）
 orders.get("/:shopId/orders/:orderId/receipt", requireOwner, (c: AdminContext) => adminReceipt(c));
+// 納品書（同梱モジュール packing_slip）。まとめては一覧と同じ条件・同じページの注文
+orders.get("/:shopId/orders/:orderId/packing-slip", requireOwner, (c: AdminContext) => adminPackingSlip(c));
+orders.get("/:shopId/packing-slips", requireOwner, async (c: AdminContext) => {
+  const shop = await loadShop(c, param(c, "shopId"), "orders");
+  if (!shop || !moduleEnabled(shop.settings, PACKING_SLIP_MODULE)) return c.notFound();
+  const after = readAfter(c.req.query("after"));
+  if (after === null) return c.text(t("error.generic"), 400);
+  const { rows } = await listOrders(c, shop.id, { limit: PACKING_SLIP_MAX, ...(after ? { after } : {}) });
+  return packingSlipResponse(c, shop, rows as unknown as SlipOrderRow[], (p) => {
+    const u = new URL(c.req.url);
+    u.searchParams.set("prices", p ? "1" : "0");
+    return u.search;
+  });
+});
 
 orders.post("/:shopId/orders/:orderId/status", requireOwner, async (c: AdminContext) => {
   const { db, session } = owner(c);
