@@ -72,7 +72,8 @@ import { RECEIPT_MODULE, receiptSettings, renderReceipt, type ReceiptOrder } fro
 import { receiptAvailable } from "../../modules/receipt/data";
 import { dateLabel, deliveryOptions } from "../../modules/delivery-time";
 import { TRYON_MODULE, checkTryon, storeView, todayHere, tryonSettings, visitDates } from "../../modules/store-tryon";
-import { PrivilegedRpcError } from "../../db/privileged";
+import { PrivilegedRpcError, type CheckoutStatusResult } from "../../db/privileged";
+import { orderTaxBreakdown } from "../../commerce/tax";
 
 /**
  * ストアフロント（Hono SSR）。anon キーで PostgREST を読む（RLS: published のみ）。
@@ -314,8 +315,8 @@ async function writeCart(c: Ctx, s: ShopScope, cart: Cart): Promise<void> {
 }
 
 /** お店の画面で起きた出来事を積む（src/storefront/events.ts。受け取るモジュールが ON のときだけ外に出る。個人情報は入れない） */
-function track(c: Ctx, type: ShopEvent["type"], value: number, items: ShopEventItem[], orderNumber?: number) {
-  recordShopEvent(c, { type, value_jpy: value, items, ...(orderNumber !== undefined ? { order_number: orderNumber } : {}) });
+function track(c: Ctx, type: ShopEvent["type"], value: number, items: ShopEventItem[], extra: Omit<Partial<ShopEvent>, "type" | "value_jpy" | "items"> = {}) {
+  recordShopEvent(c, { type, value_jpy: value, items, ...extra });
 }
 /** 最後に積んだ product_view に商品の ID・カテゴリー・タグを足す（0107。外部プラグインの条件に使う） */
 function attachProduct(c: Ctx, product: NonNullable<ShopEvent["product"]>) {
@@ -324,7 +325,34 @@ function attachProduct(c: Ctx, product: NonNullable<ShopEvent["product"]>) {
   if (last?.type === "product_view") last.product = product;
 }
 const cartItems = (lines: CartLine[]): ShopEventItem[] =>
-  lines.map((l) => ({ sku: l.sku.code, name: l.product.name, ...(l.sku.name ? { variant: l.sku.name } : {}), price: l.sku.price_jpy, quantity: l.qty }));
+  lines.map((l) => ({ sku: l.sku.code, name: l.product.name, ...(l.sku.name ? { variant: l.sku.name } : {}), ...(l.product.brand ? { brand: l.product.brand } : {}), price: l.sku.price_jpy, quantity: l.qty }));
+
+/**
+ * カートから減らした行（GA4 の remove_from_cart）。カートの画面へ戻すときに ?removed=<SKU の id>:<数>,… で渡し、
+ * カートの画面がその SKU だけを引いて出来事にする（リダイレクトの応答には <head> が無いため）。AJAX（.js）の変更は数えない
+ */
+const REMOVED_MAX = 10;
+function cartBackUrl(s: ShopScope, before: Cart, after: Cart): string {
+  const now = new Map(after.items.map((i) => [i.sku_id, i.qty]));
+  const removed = before.items
+    .map((i) => [i.sku_id, i.qty - (now.get(i.sku_id) ?? 0)] as const)
+    .filter(([, n]) => n > 0)
+    .slice(0, REMOVED_MAX);
+  const url = `${s.ctx.shopPath}/cart`;
+  return removed.length ? `${url}?removed=${removed.map(([id, n]) => `${encodeURIComponent(id)}:${n}`).join(",")}` : url;
+}
+function removedOf(q: string | undefined): { skuId: string; qty: number }[] {
+  if (!q) return [];
+  return q
+    .split(",")
+    .slice(0, REMOVED_MAX)
+    .map((part) => {
+      const i = part.lastIndexOf(":");
+      const qty = Number.parseInt(part.slice(i + 1), 10);
+      return { skuId: part.slice(0, i), qty: Number.isInteger(qty) ? Math.min(999, qty) : 0 };
+    })
+    .filter((r) => r.skuId && /^[0-9a-zA-Z_-]{1,64}$/.test(r.skuId) && r.qty > 0);
+}
 
 function notFound(c: Ctx, s?: ShopScope) {
   const theme = s?.theme ?? resolveTheme({});
@@ -515,6 +543,7 @@ async function listResponse(c: Ctx, s: ShopScope, o: ListOpts): Promise<Response
   const [colLayout, lt] = await Promise.all([colId ? s.sf.layoutPage(s.shop, colId) : null, liquidThemeFor(c, s)]);
   const list = await listingData(s, { categories, ...(category ? { category } : {}), filter: o.filter ?? { tags: [] }, ...(o.q ? { q: o.q } : {}), ...(o.after ? { after: o.after } : {}), ...(o.sort ? { sort: o.sort } : {}), top: Boolean(o.top), count: Boolean(lt) });
   if (!list) return notFoundPage(c, s);
+  trackList(c, list, category, o);
   if (colLayout) return collectionResponse(c, s, list, { layout: colLayout });
   const { page, facets, link } = list;
   if (lt) {
@@ -539,6 +568,23 @@ async function listResponse(c: Ctx, s: ShopScope, o: ListOpts): Promise<Response
     if (res) return res;
   }
   return c.html(s.theme.ShopHome(listProps(s, list)));
+}
+
+/** 商品の一覧を見た（GA4 の view_item_list）。一覧のカードは SKU を持たないので品番は付けない（名前・ブランド・カテゴリー・一覧の価格） */
+function trackList(c: Ctx, list: ListingData, category: CategoryRow | undefined, o: ListOpts) {
+  const items = list.page.items.filter((i) => i.minPrice !== null);
+  if (items.length === 0) return;
+  const catName = new Map(list.categories.map((x) => [x.id, x.name]));
+  const tag = list.filter.tags[0];
+  const id = category ? `category:${category.slug}` : o.q ? "search" : tag ? `tag:${tag}` : o.top ? "home" : "all";
+  const name = category ? category.name : o.q ? "search" : tag ? `#${tag}` : o.top ? "home" : "all";
+  track(
+    c,
+    "list_view",
+    0,
+    items.map((i) => ({ sku: "", name: i.product.name, ...(i.product.brand ? { brand: i.product.brand } : {}), ...(i.product.category_id && catName.get(i.product.category_id) ? { category: catName.get(i.product.category_id) } : {}), price: i.minPrice ?? 0 })),
+    { list: { id, name } },
+  );
 }
 
 interface ListingData {
@@ -690,7 +736,8 @@ storefront.get("/:shop/products/:product", async (c: Ctx) => {
     return notFoundPage(c, s);
   }
   // 品目は SKU の品番（カート・購入手続きと同じ）。商品を見たときは SKU を全部並べる
-  const items = detail.skus.map((k) => ({ sku: k.code, name: detail.product.name, ...(k.name ? { variant: k.name } : {}), price: k.price_jpy }));
+  const catName = detail.product.category_id ? categories.find((x) => x.id === detail.product.category_id)?.name : undefined;
+  const items = detail.skus.map((k) => ({ sku: k.code, name: detail.product.name, ...(k.name ? { variant: k.name } : {}), ...(detail.product.brand ? { brand: detail.product.brand } : {}), ...(catName ? { category: catName } : {}), price: k.price_jpy }));
   const price = items.reduce<number | null>((m, k) => (m === null || k.price < m ? k.price : m), null) ?? 0;
   track(c, "product_view", price, items);
   attachProduct(c, { id: detail.product.id, category_id: detail.product.category_id ?? null, tags: (detail.product.tags ?? []).slice(0, 20) });
@@ -1097,6 +1144,19 @@ const CART_ERRORS: Record<string, MessageKey> = {
   coupon_invalid: "store.coupon_invalid",
 };
 
+/** カートから減らした行（?removed=、cartBackUrl）を出来事にする。その SKU だけを引く（無ければ DB に問い合わせない） */
+async function trackRemoved(c: Ctx, s: ShopScope) {
+  const removed = removedOf(c.req.query("removed"));
+  if (removed.length === 0) return;
+  const hits = await s.sf.skusForCart(s.shop, removed.map((r) => r.skuId));
+  const items: ShopEventItem[] = [];
+  for (const r of removed) {
+    const h = hits.get(r.skuId);
+    if (h) items.push({ sku: h.sku.code, name: h.product.name, ...(h.sku.name ? { variant: h.sku.name } : {}), ...(h.product.brand ? { brand: h.product.brand } : {}), price: h.sku.price_jpy, quantity: r.qty });
+  }
+  if (items.length) track(c, "cart_remove", items.reduce((n, i) => n + i.price * (i.quantity ?? 0), 0), items);
+}
+
 storefront.get("/:shop/cart", async (c: Ctx) => {
   const s = await scope(c);
   if (!s) return notFound(c);
@@ -1116,6 +1176,7 @@ storefront.get("/:shop/cart", async (c: Ctx) => {
   const loginRequired = checkoutMembersOnly(s.shop.settings) && !s.ctx.member ? loginUrlFor(s.ctx.shopPath, `${s.ctx.shopPath}/cart`) : undefined;
   // 金額（小計）に入れない店頭のみの行（0149）は、品目からも外す
   if (lines.length > 0) track(c, "cart_view", total, cartItems(lines.filter((l) => !l.storeOnly)));
+  await trackRemoved(c, s);
   // Liquid のテーマの templates/cart（無ければ既定のテーマ）
   const lt = await liquidThemeFor(c, s, { cartLines: lines });
   if (lt) {
@@ -1349,7 +1410,7 @@ storefront.post("/:shop/cart/update", async (c: Ctx) => {
   }
   // 購入手続きへ進むときは、変えた後のカートで
   if ("checkout" in body) return startCheckout(c, { ...s, cart }, stringFields(body));
-  return c.redirect(`${s.ctx.shopPath}/cart`);
+  return c.redirect(cartBackUrl(s, s.cart, cart));
 });
 
 // ---------- Liquid のテーマのカート（Shopify と同じ書き方。docs/themes.md「カート」） ----------
@@ -1424,7 +1485,7 @@ storefront.post("/:shop/cart", async (c: Ctx) => {
   const cart = await applyUpdates(s, body);
   if (cart !== s.cart) await writeCart(c, s, cart);
   if ("checkout" in body) return startCheckout(c, { ...s, cart }, stringFields(body));
-  return c.redirect(`${s.ctx.shopPath}/cart`);
+  return c.redirect(cartBackUrl(s, s.cart, cart));
 });
 
 /** 1 行を変える（url_to_remove は GET。カートの中身だけなので Banto の購入リンク（/buy）と同じ扱い） */
@@ -1435,8 +1496,9 @@ const cartChange = async (c: Ctx) => {
   if (!s) return notFound(c);
   const body = await cartInput(c);
   const ch = changeFrom(body, await lineOrder(s, body));
-  if (ch) await writeCart(c, s, changeQty(s.cart, ch.skuId, ch.qty));
-  return c.redirect(`${s.ctx.shopPath}/cart`);
+  const cart = ch ? changeQty(s.cart, ch.skuId, ch.qty) : s.cart;
+  if (ch) await writeCart(c, s, cart);
+  return c.redirect(cartBackUrl(s, s.cart, cart));
 };
 storefront.get("/:shop/cart/change", cartChange);
 storefront.post("/:shop/cart/change", cartChange);
@@ -1493,8 +1555,9 @@ storefront.post("/:shop/cart/clear.js", (c: Ctx) => cartChangeJs(c, "clear"));
 storefront.post("/:shop/cart/clear", async (c: Ctx) => {
   const s = await scope(c);
   if (!s) return notFound(c);
-  await writeCart(c, s, { items: [], ...(s.cart.coupons ? { coupons: s.cart.coupons } : {}) });
-  return c.redirect(`${s.ctx.shopPath}/cart`);
+  const cart = { items: [], ...(s.cart.coupons ? { coupons: s.cart.coupons } : {}) };
+  await writeCart(c, s, cart);
+  return c.redirect(cartBackUrl(s, s.cart, cart));
 });
 
 /** 検索は /products?q=（すべての商品）と /categories/<カテゴリー>?q=（カテゴリーの中）。listResponse を見る */
@@ -1578,6 +1641,9 @@ async function startCheckout(c: Ctx, s: ShopScope, f: Record<string, string>): P
   const edited = addressValues(f);
   const member = s.ctx.membersEnabled ? await checkoutMember(c, s) : null;
   const values = Object.keys(edited).length > 0 ? edited : (member?.values ?? {});
+  // 購入手続きを始めた（GA4 の begin_checkout）は配送先の画面で。小計は店頭のみの行を除いた分
+  const items = cartItems(lines);
+  track(c, "checkout_start", items.reduce((n, i) => n + i.price * (i.quantity ?? 0), 0), items, couponOf(s.cart.coupons));
   return addressPage(c, s, { provider, method, values, subtotal: total, lines, member });
 }
 
@@ -1653,7 +1719,12 @@ storefront.post("/:shop/checkout/:provider{stripe|komoju|amazon_pay|cod}", async
     }
     if (!r.ok) return c.redirect(`${cartUrl}?error=${r.error === "minimum_amount" ? "minimum" : r.error === "store_only" ? "store_only" : r.error === "cod_unavailable" ? codCartError(r.cod) : r.error === "payment_method" ? "payment_method" : "stock"}`);
     const conf = r.confirmation;
-    track(c, "checkout_start", conf.total_jpy, conf.lines.map((l) => ({ sku: l.code, name: l.product_name, ...(l.sku_name ? { variant: l.sku_name } : {}), price: l.unit_price_jpy, quantity: l.qty })));
+    // 配送先を入れた・支払い方法を決めた（GA4 の add_shipping_info・add_payment_info）は最終確認画面で
+    const brands = new Map(r.lines.map((l) => [l.sku.id, l.product.brand]));
+    const items: ShopEventItem[] = conf.lines.map((l) => ({ sku: l.code, name: l.product_name, ...(l.sku_name ? { variant: l.sku_name } : {}), ...(brands.get(l.sku_id) ? { brand: brands.get(l.sku_id)! } : {}), price: l.unit_price_jpy, quantity: l.qty }));
+    const coupon = couponOf(conf.discounts.map((d) => d.code));
+    track(c, "shipping_info", conf.total_jpy, items, coupon);
+    track(c, "payment_info", conf.total_jpy, items, { ...coupon, payment_type: conf.payment.type ? `${conf.payment.provider}:${conf.payment.type}` : conf.payment.provider });
     // 店頭のみの商品（0149）を外したときは、確認画面で知らせる（カートには残っている）
     const excludedNote = r.excluded?.length ? tf("confirm.store_only_excluded", { items: r.excluded.map((l) => l.product.name).join("、") }) : undefined;
     return confirmPage(c, s, { confirmation: conf, quote: r.token, lines: r.lines, ...(excludedNote ? { error: excludedNote } : {}) });
@@ -1820,6 +1891,35 @@ const DONE_REFRESH_WINDOW_SECONDS = 10 * 60;
  * 決済ページから戻ってきた直後。注文確定は Webhook のみ（CLAUDE.md §5）。カート Cookie は消す。
  * 照会トークン（?s=、0035）があれば checkout_status で「確定したか・注文番号」を引いて出す。引けなければ今までどおりの表示
  */
+/** 使ったクーポンのコード（GA4 の coupon。「,」区切り） */
+function couponOf(codes: readonly (string | null | undefined)[] | undefined): { coupon?: string } {
+  const list = (codes ?? []).filter((x): x is string => typeof x === "string" && x !== "");
+  return list.length ? { coupon: [...new Set(list)].join(",") } : {};
+}
+
+/** 購入（GA4 の purchase）。明細・送料・税・クーポンは 0192 の checkout_status から（当てる前の DB では明細なし） */
+function trackPurchase(c: Ctx, s: ShopScope, o: NonNullable<CheckoutStatusResult["order"]>) {
+  const items: ShopEventItem[] = (o.items ?? []).map((i) => ({
+    sku: i.sku,
+    name: i.name,
+    ...(i.variant ? { variant: i.variant } : {}),
+    ...(i.brand ? { brand: i.brand } : {}),
+    ...(i.category ? { category: i.category } : {}),
+    price: i.price,
+    quantity: i.qty,
+    ...(i.discount_jpy && i.qty > 0 ? { discount: Math.round((i.discount_jpy / i.qty) * 100) / 100 } : {}),
+  }));
+  const detail = o.items
+    ? {
+        shipping_jpy: o.shipping_jpy ?? 0,
+        fee_jpy: o.fee_jpy ?? 0,
+        tax_jpy: orderTaxBreakdown({ shipping_jpy: o.shipping_jpy ?? 0, fee_jpy: o.fee_jpy ?? 0, discount_jpy: o.discount_jpy ?? 0, shipping_tax_rate: o.shipping_tax_rate ?? null, tax_rounding: o.tax_rounding ?? null, items: o.items.map((i) => ({ qty: i.qty, unit_price_jpy: i.price, tax_rate: i.tax_rate, discount_jpy: i.discount_jpy })) }, s.shop.settings).reduce((n, g) => n + g.tax_jpy, 0),
+        ...couponOf(o.coupons),
+      }
+    : {};
+  track(c, "purchase", o.total_jpy, items, { order_number: o.number, ...detail });
+}
+
 storefront.get("/:shop/checkout/done", async (c: Ctx) => {
   const s = await scope(c);
   if (!s) return notFound(c);
@@ -1834,7 +1934,7 @@ storefront.get("/:shop/checkout/done", async (c: Ctx) => {
     const r = await db.checkoutStatus(s.shop.id, token.quoteId);
     const refresh = r.status === "pending" && Date.now() / 1000 - token.issuedAt < DONE_REFRESH_WINDOW_SECONDS;
     // 確定したときだけ購入とする（注文番号で重ねて数えないのは受け取る側の仕事）
-    if (r.status === "confirmed" && r.order) track(c, "purchase", r.order.total_jpy, [], r.order.number);
+    if (r.status === "confirmed" && r.order) trackPurchase(c, s, r.order);
     // この注文について問い合わせる（同梱モジュール inquiries）: 同じ状態トークンをフォームに渡す（返事は注文時のアドレスへ）
     const inquiryUrl = r.status === "confirmed" && s.ctx.inquiries && inquiriesReady(s.shop, s.theme) ? `${s.ctx.shopPath}/inquiries/new?s=${encodeURIComponent(c.req.query("s") ?? "")}` : null;
     c.header("cache-control", "no-store");

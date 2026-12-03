@@ -196,9 +196,15 @@ export function relayEventsFromPage(events: readonly ShopEvent[]): Omit<RelayEve
       case "page_view":
         return e.page ? [{ type: e.type, page_id: e.page.id, handle: e.page.handle }] : [];
       case "cart_add":
-        return e.items.map((i) => ({ type: e.type, sku: i.sku, ...(i.quantity ? { quantity: i.quantity } : {}) }));
+        return e.items.map((i) => ({ type: "cart_add" as const, sku: i.sku, ...(i.quantity ? { quantity: i.quantity } : {}) }));
       case "purchase":
         return [{ type: e.type, value_jpy: e.value_jpy, ...(e.order_number !== undefined ? { order_number: e.order_number } : {}) }];
+      // 2026-12-03 に足した出来事は GA4 のためのもの。行動の中継の出来事の種類（RELAY_EVENT_TYPES）には足さない
+      case "list_view":
+      case "cart_remove":
+      case "shipping_info":
+      case "payment_info":
+        return [];
       default:
         return [{ type: e.type, value_jpy: e.value_jpy }];
     }
