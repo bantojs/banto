@@ -1,4 +1,6 @@
 import { deliveryOptions } from "../../modules/delivery-time";
+import { ga4MpOn } from "../../modules/ga4/ga4";
+import { gaClientFrom } from "../../modules/ga4/mp";
 import { memberFreeOverForCart, withApiMember } from "../audience-render";
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";
@@ -249,6 +251,8 @@ commerceApi.post("/shops/:shop/checkout", async (c: Ctx) => {
     // 会員の注文として紐づける（会員は自分の注文を /members/me や会員ページで読める）
     ...(s.member ? { customerId: s.member.id, customerEpoch: s.member.epoch } : {}),
     limits: await reserveLimits(s.secret, quote, await clientIpFor(c, s.shop), s.member ? { id: s.member.id } : null),
+    // GA4 の購入をサーバーから送るショップ（0193）: 連携サイトが読んだ GA4 の client_id（body.analytics）を予約に残す
+    ...(ga4MpOn(s.shop.settings) ? { analytics: gaClientFrom(body.analytics) } : {}),
   });
   if (!placed.ok) {
     if (placed.error === "stock") return c.json({ error: "stock" }, 409);

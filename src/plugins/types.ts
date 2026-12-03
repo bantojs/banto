@@ -35,6 +35,8 @@ export interface PluginContext {
 
 export interface BundledPlugin {
   id: string;
+  /** 任意: 管理画面「プラグイン」に並べない（同梱モジュールの設定の画面で付け外しするもの。GA4 のサーバーからの送信） */
+  hidden?: true;
   manifest: PluginManifest;
   /** 設定画面で「未設定」を警告する Secret 名（設定によって変わるなら関数。メール通知は MAIL_TRANSPORT で変わる） */
   requiredSecrets: string[] | ((config: ConfigAdapter) => string[]);

@@ -20,6 +20,7 @@ Banto（番頭）は、個人・中小事業者向けの **セルフホスト型
 5. **外部 API のシークレットを DB に保存しない。** Stripe は Connect（OAuth）で接続済みアカウント ID だけを持つ。KOMOJU 等の API キー・Amazon Pay の秘密鍵は Workers Secret。
    例外: **ショップごとの LINE・Google の秘密**。(a) 会員のログインに使う提供元の秘密（複数のショップを運営するとき同意画面にショップ名を出すため、メンテナの決定 2026-10-16、`shop_oauth_clients`）、(b) LINE 公式アカウントの Messaging API のチャネルアクセストークン（ショップの公式アカウントから購入者に知らせるため、メンテナの決定 2026-10-17、`shop_secret_boxes`）。Worker がサイトの秘密から作った鍵で AES-GCM で暗号化し（`src/members/secret-box.ts`、ショップと用途を追加認証データに入れる）、暗号文だけを置く。鍵は DB に置かない。運営者にも暗号文の列を読ませない。
    (c) **外部プラグインに「つなぐ」ときの接続ごとの署名シークレット**（サイトの秘密から切り離すため、メンテナの決定 2026-11-01、`app_connections.secret_box`、0088、docs/hooks.md §6）。同じ作り（追加認証データはショップと `hook:<連携>`）。
+   (d) **GA4 の Measurement Protocol の API シークレット**（データストリーム = ショップごとの値のため、メンテナの決定 2026-12-03、`shop_secret_boxes` の用途 `ga4_mp`、0193、docs/ga4.md）。(b) と同じ作り。
 6. **クレジットカード情報を一切扱わない。** 決済はホスト型ページ（Stripe Checkout 等）へリダイレクトする。
 7. **在庫の減算は Postgres の RPC（条件付き UPDATE）でのみ行う。** アプリ層でロックや計算をしない。
 8. **Workers から直接 Postgres 接続を張らない。** Supabase の REST API（PostgREST）または RPC 経由。
@@ -134,7 +135,7 @@ Node 向けの実行ファイルは esbuild で `dist/node/server.js` に束ね�
 - **依存ライブラリ**: 禁止ではなく基準。標準機能（fetch / crypto / Intl 等）を優先。ブラウザ側では使ってよい。Worker 側は「Workers と Node の両方で動く・ネイティブ依存なし・Cloudflare 専用でない・テレメトリなし」を満たし、追加サイズを PR に書く。暗号・文字コード変換・PDF などは無理に自作しない。
 - **同梱プラグイン**（hooks の受け手として同梱するモジュール）: コアにバンドルし DB フラグで有効/無効（管理画面トグル）。実装は `src/plugins/`。有効化 = URL が `https://banto.invalid/plugins/<id>` の hooks 送信先行を作ること。配信ワーカーはこの URL をプロセス内呼び出しに振り分ける（HTTP は使わない）。Secret は Workers Secret から `config.secret()` で読む。
 - **外部プラグイン**: hooks とヘッドレス API だけを接点とする外部サービス（別 Worker / 任意サーバー）。管理画面で URL 登録。コアは誰がホストしているか知らない。コア内に第三者のコードを読み込む方式は採らない。
-- 同梱モジュールの拡張点に「お店の画面の `<head>`」（メンテナの決定 2026-10-19、`src/storefront/head.ts`）: 決まった形のタグだけ（https の外部スクリプト・モジュールが作るインライン）。コアはお店の画面の出来事を中立の形で積むだけ（`src/storefront/events.ts`）で、分析サービスの仕様を持たない（§2「分析はコアに入れない」）。GA4 は同梱モジュール `ga4`（docs/ga4.md。EC のイベントは一覧・商品・カートの増減・配送先・支払い方法・購入まで、購入の明細と内訳は完了画面の `checkout_status`（0192）、`value` は明細の合計で送料・税は別。新しい出来事は行動の中継に渡さない。メンテナの決定 2026-12-03）。
+- 同梱モジュールの拡張点に「お店の画面の `<head>`」（メンテナの決定 2026-10-19、`src/storefront/head.ts`）: 決まった形のタグだけ（https の外部スクリプト・モジュールが作るインライン）。コアはお店の画面の出来事を中立の形で積むだけ（`src/storefront/events.ts`）で、分析サービスの仕様を持たない（§2「分析はコアに入れない」）。GA4 は同梱モジュール `ga4`（docs/ga4.md。EC のイベントは一覧・商品・カートの増減・配送先・支払い方法・購入まで、購入の明細と内訳は完了画面の `checkout_status`（0192）、`value` は明細の合計で送料・税は別。新しい出来事は行動の中継に渡さない。メンテナの決定 2026-12-03）。API シークレットを入れると `purchase`・`refund` はサーバーから（Measurement Protocol、hooks の同梱プラグイン `ga4_mp`、プラグインの一覧には並べない、client_id は `reservations.ga_client`、ブラウザは `purchase` を送らない、0193、`src/modules/ga4/mp.ts`。同意モードは入れない）。
 - 管理画面の拡張はマニフェスト（JSON）で設定項目を宣言 → コアがフォーム描画。独自画面は iframe。実装は `src/hooks/manifest.ts` と `src/routes/admin/hooks.tsx`、仕様は docs/hooks.md。`secret` 型の設定項目は受け付けない。マニフェストは保存したとき・Cron で 1 日 1 回（`hook_manifests_due` / `hook_manifest_record`、0096、メンテナの決定 2026-11-02）に取り直す。取り直しで権限（スコープ）は変えない。
 
 ---

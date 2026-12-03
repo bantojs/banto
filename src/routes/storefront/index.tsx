@@ -3,7 +3,9 @@ import { CARE_MODULE, productCareView } from "../../care-labels/care";
 import { optionSwatchesOf } from "../../products/option-swatches";
 import { optionLabel, optionNamesOf } from "../../products/option-names";
 import { blockedTarget, storefrontSettings } from "../../storefront/mode";
-import { recordShopEvent, type ShopEvent, type ShopEventItem } from "../../storefront/events";
+import { ga4Id, ga4MpOn } from "../../modules/ga4/ga4";
+import { gaClientFromCookies } from "../../modules/ga4/mp";
+import { purchaseEventOf, recordShopEvent, type ShopEvent, type ShopEventItem } from "../../storefront/events";
 import { injectHead, renderHeadTags } from "../../storefront/head";
 import { STOREFRONT_HEAD_CONTRIBUTORS } from "../../modules/head";
 import { FAVORITES_MODULE } from "../../modules/favorites";
@@ -73,7 +75,6 @@ import { receiptAvailable } from "../../modules/receipt/data";
 import { dateLabel, deliveryOptions } from "../../modules/delivery-time";
 import { TRYON_MODULE, checkTryon, storeView, todayHere, tryonSettings, visitDates } from "../../modules/store-tryon";
 import { PrivilegedRpcError, type CheckoutStatusResult } from "../../db/privileged";
-import { orderTaxBreakdown } from "../../commerce/tax";
 
 /**
  * ストアフロント（Hono SSR）。anon キーで PostgREST を読む（RLS: published のみ）。
@@ -1755,6 +1756,8 @@ storefront.post("/:shop/checkout/:provider{stripe|komoju|amazon_pay|cod}", async
     shopUrl: shopHome(base, s.shop),
     ...(member ? { customerId: member.cid, customerEpoch: member.ep } : {}),
     limits: await reserveLimits(secret, quote, await clientIpFor(c, s.shop), member ? { id: member.cid } : null),
+    // GA4 の購入をサーバーから送るショップ（0193）: お客様の GA4 の client_id を予約に残す
+    ...(ga4MpOn(s.shop.settings) ? { analytics: gaClientFromCookies(c.req.header("cookie"), ga4Id(s.shop.settings)!) } : {}),
   });
   // 全端末からログアウトした後の古いセッション: ログインし直してもらう
   if (!placed.ok && placed.error === "member") return c.redirect(`${s.ctx.shopPath}/account/login`);
@@ -1899,25 +1902,7 @@ function couponOf(codes: readonly (string | null | undefined)[] | undefined): { 
 
 /** 購入（GA4 の purchase）。明細・送料・税・クーポンは 0192 の checkout_status から（当てる前の DB では明細なし） */
 function trackPurchase(c: Ctx, s: ShopScope, o: NonNullable<CheckoutStatusResult["order"]>) {
-  const items: ShopEventItem[] = (o.items ?? []).map((i) => ({
-    sku: i.sku,
-    name: i.name,
-    ...(i.variant ? { variant: i.variant } : {}),
-    ...(i.brand ? { brand: i.brand } : {}),
-    ...(i.category ? { category: i.category } : {}),
-    price: i.price,
-    quantity: i.qty,
-    ...(i.discount_jpy && i.qty > 0 ? { discount: Math.round((i.discount_jpy / i.qty) * 100) / 100 } : {}),
-  }));
-  const detail = o.items
-    ? {
-        shipping_jpy: o.shipping_jpy ?? 0,
-        fee_jpy: o.fee_jpy ?? 0,
-        tax_jpy: orderTaxBreakdown({ shipping_jpy: o.shipping_jpy ?? 0, fee_jpy: o.fee_jpy ?? 0, discount_jpy: o.discount_jpy ?? 0, shipping_tax_rate: o.shipping_tax_rate ?? null, tax_rounding: o.tax_rounding ?? null, items: o.items.map((i) => ({ qty: i.qty, unit_price_jpy: i.price, tax_rate: i.tax_rate, discount_jpy: i.discount_jpy })) }, s.shop.settings).reduce((n, g) => n + g.tax_jpy, 0),
-        ...couponOf(o.coupons),
-      }
-    : {};
-  track(c, "purchase", o.total_jpy, items, { order_number: o.number, ...detail });
+  recordShopEvent(c, purchaseEventOf(o, s.shop.settings));
 }
 
 storefront.get("/:shop/checkout/done", async (c: Ctx) => {

@@ -817,6 +817,8 @@ export interface PlaceOrderInput {
   limits?: ReserveLimits | null;
   /** ショップの外向きの URL（shopHome）。Amazon Pay の中継ページ（<shopUrl>/checkout/amazon-pay/start）に使う */
   shopUrl?: string;
+  /** 0193: GA4 の client_id（サーバーから購入を送るショップだけ。src/modules/ga4/mp.ts） */
+  analytics?: { client_id: string; session_id?: string } | null;
 }
 
 /** free: 0 円の注文で、決済なしで確定した（url は完了画面、orderId は確定した注文）。cod: 代金引換で受付（未入金）として確定した */
@@ -867,6 +869,7 @@ export async function placeOrder(deps: PlaceOrderDeps, input: PlaceOrderInput): 
       ...(input.customerId && a.save_address === "1" ? { save_address: true } : {}),
       // 0159: 住所を写すのは、予約したときのログインの世代が確定のときも同じ会員だけ（すべての端末からログアウトした後の確定では写さない）
       ...(input.customerId ? { address_epoch: input.customerEpoch ?? -1 } : {}),
+      ...(input.analytics ? { analytics: input.analytics } : {}),
     });
   } catch (e) {
     if (e instanceof PrivilegedRpcError && (e.is("insufficient_stock") || e.is("sku_not_available"))) return { ok: false, error: "stock" };
