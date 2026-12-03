@@ -33,7 +33,7 @@ npm run check:size           # Worker の圧縮後サイズ（上限 1 MiB）
 
 ## 実 PostgreSQL でテストする
 
-RLS と RPC のテストは実 PostgreSQL に向けて流します。素の `postgres:16` で足ります（CI もこれ）。
+RLS と RPC のテストは実 PostgreSQL に向けて流します。素の `postgres:16` で足ります（CI は 16 と 19 の両方で回す。19 は selfhost の版）。
 テストが `supabase/test/auth_shim.sql`（Supabase の auth スキーマの最小再現）と全マイグレーションを自分で適用します。
 
 ```bash

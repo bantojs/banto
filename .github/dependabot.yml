@@ -38,3 +38,7 @@ updates:
       day: monday
       time: "09:00"
       timezone: Asia/Tokyo
+    # Node のメジャー版は CI の node-version と一緒に人が上げる（Dockerfile だけ上げる PR は確かめられない）
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
