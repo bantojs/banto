@@ -4,7 +4,7 @@ Banto の DB は、Supabase の中身と同じ 3 つの部品で動きます。S
 
 | 部品 | 役目 | Supabase での名前 |
 | --- | --- | --- |
-| PostgreSQL 16 | データ・RLS（行の権限）・在庫などの SQL 関数 | Database |
+| PostgreSQL 19 | データ・RLS（行の権限）・在庫などの SQL 関数 | Database |
 | PostgREST | Banto が DB を読み書きする HTTP の口 | `/rest/v1`（Data API） |
 | GoTrue | 運営者・スタッフのログイン（会員のログインは Banto が自前で持つ） | `/auth/v1`（Auth） |
 
@@ -102,6 +102,8 @@ docker compose --profile tools run --rm --build migrate
 
 - **バックアップ**: `docker compose exec db pg_dump -U postgres -Fc banto > banto-$(date +%F).dump` を毎日（cron など）。復元は `pg_restore`。管理画面の JSON 書き出し（docs/backup.md）も併用できます
 - **更新**: PostgREST・GoTrue・PostgreSQL のイメージは版を固定しています。上げるときは各プロジェクトのリリースノートを読み、バックアップを取ってから
+- **PostgreSQL の修正の取り込み**: `postgres:19` は 19 系の最新を指します。月に 1 回くらい `docker compose pull db && docker compose up -d db` で、セキュリティの修正の入った版に上がります
+- **PostgreSQL のメジャー版を上げる**（例: 19 → 20）: データの形が版ごとに違うので、イメージの版を変えるだけでは起動しません。`pg_dump` で書き出し → 新しい版の空の volume で起動 → `pg_restore`、のように移してください。2026-12 より前の compose（PostgreSQL 16、volume を `/var/lib/postgresql/data` につなぐ形）から移るときも同じです
 - **監視**: `https://<お店>/health`（docs/monitoring.md）
 - **既存の PostgreSQL を使う**: `selfhost/initdb/00-roles.sh` を環境変数付きで流し（ファイルの先頭に書き方）、GoTrue を一度起動してから、マイグレーションを当てます。順番が大事です（Banto のマイグレーションは GoTrue が作る `auth.users` などを参照します）
 

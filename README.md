@@ -68,7 +68,7 @@ npm run test:db              # ローカル Supabase（npx supabase start）に�
 npm run check:rls            # 全テーブルの RLS 有効化を検査
 ```
 
-DB テストは素の PostgreSQL 16 でも動きます（`supabase/test/auth_shim.sql` が auth スキーマを補う）。
+DB テストは素の PostgreSQL 16 / 19 でも動きます（`supabase/test/auth_shim.sql` が auth スキーマを補う）。
 CI はこの方式で回しています。
 
 ## ドキュメント

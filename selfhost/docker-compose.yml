@@ -1,5 +1,5 @@
 # Banto を自前の PostgreSQL で動かす（docs/self-hosted-db.md）。Supabase の代わりに、同じ部品を自分で立てる:
-#   db       PostgreSQL 16（外には出さない）
+#   db       PostgreSQL 19（外には出さない）
 #   rest     PostgREST（Banto が DB を読み書きする HTTP の口。Supabase の /rest/v1）
 #   auth     GoTrue（運営者・スタッフのログイン。Supabase の /auth/v1。会員のログインは Banto が自前で持つ）
 #   gateway  Caddy（HTTPS の入口。/rest/v1 と /auth/v1 を振り分ける）
@@ -13,7 +13,7 @@ name: banto
 
 services:
   db:
-    image: postgres:16
+    image: postgres:19
     restart: unless-stopped
     environment:
       POSTGRES_DB: banto
@@ -21,7 +21,9 @@ services:
       AUTHENTICATOR_PASSWORD: ${AUTHENTICATOR_PASSWORD:?}
       AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:?}
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # 18 からのイメージはデータを /var/lib/postgresql/<版>/docker に置く。つなぐのは親の /var/lib/postgresql
+      # （/var/lib/postgresql/data につなぐと起動しない。版を上げるときは pg_upgrade、docs/self-hosted-db.md）
+      - db-data:/var/lib/postgresql
       # 初めて起動したときに 1 回だけ流れる（ロールと auth スキーマ）
       - ./initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
@@ -31,7 +33,7 @@ services:
     # ports は書かない（5432 をインターネットに出さない）
 
   auth:
-    image: supabase/gotrue:v2.197.0
+    image: supabase/gotrue:v2.199.0
     restart: unless-stopped
     depends_on:
       db:
@@ -55,7 +57,7 @@ services:
       GOTRUE_MAILER_AUTOCONFIRM: "true"
 
   rest:
-    image: postgrest/postgrest:v16.5
+    image: postgrest/postgrest:v16.6
     restart: unless-stopped
     depends_on:
       db:
@@ -71,7 +73,7 @@ services:
       PGRST_DB_CHANNEL_ENABLED: "true"
 
   gateway:
-    image: caddy:2.10
+    image: caddy:2.11
     restart: unless-stopped
     depends_on: [rest, auth]
     ports:

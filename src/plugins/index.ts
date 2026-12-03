@@ -5,9 +5,10 @@ import { amazonPay } from "./amazon_pay";
 import { stripeDirect } from "./stripe_direct";
 import { emailResend } from "./email_resend";
 import { lineBuyerNotify } from "./line_buyer";
+import { ga4Mp } from "../modules/ga4/mp";
 
 /** 同梱プラグインの一覧。追加したらここに足す（管理画面「プラグイン」に並ぶ） */
-export const BUNDLED_PLUGINS: readonly BundledPlugin[] = [stripeDirect, komoju, amazonPay, emailResend, lineNotify, lineBuyerNotify];
+export const BUNDLED_PLUGINS: readonly BundledPlugin[] = [stripeDirect, komoju, amazonPay, emailResend, lineNotify, lineBuyerNotify, ga4Mp];
 
 export function findBundledPlugin(id: string): BundledPlugin | undefined {
   return BUNDLED_PLUGINS.find((p) => p.id === id);

@@ -6,6 +6,7 @@
  */
 import type { Context } from "hono";
 import type { AppEnv } from "../app";
+import { orderTaxBreakdown } from "../commerce/tax";
 
 export interface ShopEventItem {
   /** SKU の品番 */
@@ -55,4 +56,44 @@ export interface ShopEvent {
 
 export function recordShopEvent(c: Context<AppEnv>, event: ShopEvent): void {
   c.set("shopEvents", [...(c.get("shopEvents") ?? []), event]);
+}
+
+/** 確定した注文の明細と金額の内訳（0192 の checkout_status・0193 の ga4_order_facts。個人情報は入らない） */
+export interface PurchaseFacts {
+  number: number;
+  total_jpy: number;
+  shipping_jpy?: number;
+  fee_jpy?: number;
+  discount_jpy?: number;
+  coupons?: string[];
+  shipping_tax_rate?: number | string | null;
+  tax_rounding?: string | null;
+  items?: { sku: string; name: string; variant: string | null; brand: string | null; category: string | null; price: number; qty: number; discount_jpy: number | null; tax_rate: number | string | null }[];
+}
+
+/** 購入の出来事（完了画面のブラウザのタグと、サーバーから送る GA4 の Measurement Protocol で同じ形）。明細が無ければ注文番号と支払った額だけ */
+export function purchaseEventOf(o: PurchaseFacts, shopSettings: Record<string, unknown> | null | undefined): ShopEvent {
+  const items: ShopEventItem[] = (o.items ?? []).map((i) => ({
+    sku: i.sku,
+    name: i.name,
+    ...(i.variant ? { variant: i.variant } : {}),
+    ...(i.brand ? { brand: i.brand } : {}),
+    ...(i.category ? { category: i.category } : {}),
+    price: i.price,
+    quantity: i.qty,
+    ...(i.discount_jpy && i.qty > 0 ? { discount: Math.round((i.discount_jpy / i.qty) * 100) / 100 } : {}),
+  }));
+  const codes = [...new Set((o.coupons ?? []).filter((x) => typeof x === "string" && x !== ""))];
+  const detail = o.items
+    ? {
+        shipping_jpy: o.shipping_jpy ?? 0,
+        fee_jpy: o.fee_jpy ?? 0,
+        tax_jpy: orderTaxBreakdown(
+          { shipping_jpy: o.shipping_jpy ?? 0, fee_jpy: o.fee_jpy ?? 0, discount_jpy: o.discount_jpy ?? 0, shipping_tax_rate: o.shipping_tax_rate ?? null, tax_rounding: o.tax_rounding ?? null, items: o.items.map((i) => ({ qty: i.qty, unit_price_jpy: i.price, tax_rate: i.tax_rate, discount_jpy: i.discount_jpy })) },
+          shopSettings,
+        ).reduce((n, g) => n + g.tax_jpy, 0),
+        ...(codes.length ? { coupon: codes.join(",") } : {}),
+      }
+    : {};
+  return { type: "purchase", value_jpy: o.total_jpy, items, order_number: o.number, ...detail };
 }

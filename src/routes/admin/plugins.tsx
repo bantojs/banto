@@ -50,7 +50,7 @@ plugins.get("/:shopId/plugins", requireOwner, async (c: AdminContext) => {
         <a href={`/admin/shops/${shop.id}/line-messaging`}>{t("linemsg.title")}</a> {t("linemsg.link_hint")}
       </p>
       {c.req.query("flash") === "generic" ? <p class="error">{t("error.generic")}</p> : null}
-      {BUNDLED_PLUGINS.map((p) => {
+      {BUNDLED_PLUGINS.filter((p) => !p.hidden).map((p) => {
         const row = byUrl.get(bundledPluginUrl(p.id));
         const missing = (typeof p.requiredSecrets === "function" ? p.requiredSecrets(cfg) : p.requiredSecrets).filter((name) => !cfg.get(name));
         const malformed = Object.entries(p.secretFormats ?? {})

@@ -35,11 +35,17 @@ jobs:
 
   # スキーマ・RLS・在庫 RPC のテスト（CLAUDE.md §1-4, §6）。
   # 素の PostgreSQL に supabase/test/auth_shim.sql で Supabase 相当の auth スキーマとロールを足して流す。
-  db:
+  # 16 は Supabase 側の下限（Supabase は 15 / 17）、19 は selfhost の compose の版（docs/self-hosted-db.md）。
+  db-versions:
+    name: db (${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "19"]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["54322:5432"]
@@ -60,3 +66,12 @@ jobs:
       - run: npm test
       # テストが最後に適用したスキーマに対して、全テーブルの RLS 有効化を検査する
       - run: npm run check:rls
+
+  # main の保護の規則が求めるのは「db」という名前のチェック。版ごとの結果をまとめて 1 つにする
+  # （needs だけだと、落ちたときにこのジョブが skipped になり、規則では通ったことになるため always で見る）
+  db:
+    needs: db-versions
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.db-versions.result }}" = success

@@ -50,11 +50,19 @@ describe.skipIf(!dbAvailable)("検索用のキーワード（0163）", () => {
   it("検索のインデックスはキーワードを含む式で、使える形", async () => {
     const client = await getPool().connect();
     try {
-      await client.query("set enable_seqscan = off; set enable_indexscan = off");
+      // 表がほぼ空なので、どのインデックスを選ぶかは版によって変わる（PostgreSQL 19 は同じ where published の一覧のインデックスを選んだ）。
+      // 確かめたいのは「この式で products_search_trgm が使えるか」なので、ほかのインデックスを外した中で見る（最後に戻す）
+      await client.query("begin");
+      await client.query(`do $$ declare r record; begin
+        for r in select indexrelid::regclass as i from pg_index x join pg_class c on c.oid = x.indexrelid
+                 where x.indrelid = 'products'::regclass and c.relname <> 'products_search_trgm' and not x.indisprimary and not x.indisunique loop
+          execute format('drop index %s', r.i);
+        end loop; end $$`);
+      await client.query("set local enable_seqscan = off; set local enable_indexscan = off");
       const plan = (await client.query<{ "QUERY PLAN": string }>("explain select id from products p where p.published and banto_product_search_text(p.name, p.brand, p.tags, p.description, p.search_keywords) like '%ラッシュガード%'")).rows.map((r) => r["QUERY PLAN"]).join("\n");
       expect(plan).toContain("products_search_trgm");
     } finally {
-      await client.query("reset enable_seqscan; reset enable_indexscan");
+      await client.query("rollback");
       client.release();
     }
   });
