@@ -42,6 +42,9 @@ describe("管理画面", () => {
     expect(html).toContain("納品書");
     expect(html).toContain("山田 太郎 様");
     expect(html).toContain("〒100-0001");
+    expect(html).toContain("TEL 0312345678");
+    // JAN の無い注文には JAN の列を出さない
+    expect(html).not.toContain("JAN コード");
     expect(html).toContain("TEE-M");
     expect(html).toContain("Tシャツ / M");
     expect(html).toContain("¥6,500");
@@ -50,6 +53,17 @@ describe("管理画面", () => {
     expect(plain).not.toContain("¥");
     expect(plain).toContain("数量の合計");
     expect(plain).toContain('href="?prices=1"');
+  });
+
+  it("SKU に JAN があれば JAN コードの列に出す（金額なしでも）", async () => {
+    const { sb, shop, order, admin } = await setup();
+    sb.tables.skus.find((k) => k["code"] === "TEE-M")!["gtin"] = "4901234567894";
+    const url = `/admin/shops/${shop.id}/orders/${order["id"]}/packing-slip`;
+    for (const q of ["", "?prices=0"]) {
+      const html = await (await admin.get(url + q)).text();
+      expect(html).toContain("JAN コード");
+      expect(html).toContain("4901234567894");
+    }
   });
 
   it("ショップの既定を金額なしにでき、印刷のときに金額ありへ戻せる", async () => {

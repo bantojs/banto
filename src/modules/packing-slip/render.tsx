@@ -39,7 +39,7 @@ export interface SlipOrder {
   discounts?: { code?: string; amount_jpy?: number }[] | null;
   shipping_tax_rate?: number | string | null;
   tax_rounding?: string | null;
-  items: { code: string | null; name: string; qty: number; unit_price_jpy: number; tax_rate?: number | string | null; discount_jpy?: number | null }[];
+  items: { code: string | null; gtin?: string | null; name: string; qty: number; unit_price_jpy: number; tax_rate?: number | string | null; discount_jpy?: number | null }[];
 }
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -69,7 +69,9 @@ function addressLines(a: Record<string, unknown> | null): string {
 function Slip(p: { o: SlipOrder; s: PackingSlipSettings; prices: boolean; shopSettings: Record<string, unknown> | null | undefined }) {
   const { o, s, prices } = p;
   const to = typeof o.shipping_address?.["name"] === "string" ? (o.shipping_address["name"] as string) : (o.customer_name ?? "");
-  const cols = prices ? 4 : 2;
+  // JAN の列は、明細のどれかに JAN があるときだけ
+  const jan = o.items.some((i) => i.gtin);
+  const cols = (prices ? 4 : 2) + (jan ? 1 : 0);
   const row = (label: string, v: string) => (
     <tr>
       <td colspan={cols}>{label}</td>
@@ -83,6 +85,7 @@ function Slip(p: { o: SlipOrder; s: PackingSlipSettings; prices: boolean; shopSe
         <div class="to">
           <div class="pre">{addressLines(o.shipping_address)}</div>
           <div>{tf("receipt.to", { name: to })}</div>
+          {typeof o.shipping_address?.["phone"] === "string" && o.shipping_address["phone"] ? <div>{tf("slip.phone", { phone: o.shipping_address["phone"] as string })}</div> : null}
           {o.customer_name && o.customer_name !== to ? <div>{tf("slip.buyer", { name: o.customer_name })}</div> : null}
         </div>
         <div class="r">
@@ -97,6 +100,7 @@ function Slip(p: { o: SlipOrder; s: PackingSlipSettings; prices: boolean; shopSe
         <thead>
           <tr>
             <th>{t("sku.code")}</th>
+            {jan ? <th>{t("slip.jan")}</th> : null}
             <th>{t("receipt.item")}</th>
             {prices ? <th class="n">{t("receipt.unit_price")}</th> : null}
             <th class="n">{t("receipt.qty")}</th>
@@ -107,6 +111,7 @@ function Slip(p: { o: SlipOrder; s: PackingSlipSettings; prices: boolean; shopSe
           {o.items.map((i) => (
             <tr>
               <td>{i.code ?? ""}</td>
+              {jan ? <td>{i.gtin ?? ""}</td> : null}
               <td>{i.name}</td>
               {prices ? <td class="n">{yen(i.unit_price_jpy)}</td> : null}
               <td class="n">{i.qty}</td>
@@ -125,7 +130,7 @@ function Slip(p: { o: SlipOrder; s: PackingSlipSettings; prices: boolean; shopSe
             </>
           ) : (
             <tr>
-              <th colspan={2}>{t("slip.count")}</th>
+              <th colspan={cols}>{t("slip.count")}</th>
               <th class="n">{o.items.reduce((n, i) => n + i.qty, 0)}</th>
             </tr>
           )}

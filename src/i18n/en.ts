@@ -1543,6 +1543,8 @@ export const en: Record<MessageKey, string> = {
   "slip.message_default": "Thank you for your order. Please find the items listed below.",
   "slip.where": "Not available for cancelled or refunded orders. Printing from the list covers the page shown (up to 50 orders), filtered as in the order list (e.g. unshipped).",
   "slip.buyer": "Ordered by {name}",
+  "slip.phone": "Tel {phone}",
+  "slip.jan": "JAN code",
   "slip.order_date": "Order date {date}",
   "slip.count": "Total quantity",
   "slip.count_orders": "{n} order(s)",
