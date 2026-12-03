@@ -5,7 +5,9 @@
 // 外してよい条件（どれかが欠ければ残す）:
 //   - 同じ名前・同じ引数の型の `create or replace function` が後にある（後のものは土台の後のファイルでもよい）
 //   - 外す定義は土台までのファイルにある
-//   - 次の定義も土台までのファイルにある（土台の後のファイルは既存の DB にも当たるので変えない）
+//   - 次の定義は土台の後のファイルでもよい（2026-12-03 から）。そのときは外した定義の権限の文だけを、そのファイルの次の定義のすぐ後ろに足す。
+//     既存の DB（土台より新しい）では、あいだに関数の名前を含む文が無いので、そのときの権限は外した定義の権限の文のとおり。
+//     同じ文をもう一度当てても変わらない（test/db/squash.test.ts が土台から上げた DB でも確かめる）
 //   - その定義と次の定義のあいだに、その関数の名前を含む文が無い。ただし、その関数の revoke / grant / comment だけの文は、
 //     次の定義のすぐ後ろへ移す（後の create or replace は関数を作り直すので、前の権限の文を同じ順に当て直す）。
 //     test/db/squash.test.ts が「全部を当てた DB」と「外したものを当てた DB」の関数・権限・表・制約などを突き合わせて確かめる
@@ -128,12 +130,12 @@ export function squashMigrations(entries, baseline) {
     defsByKey.get(key).push({ idx, name: m[1].toLowerCase() });
   });
   // 外した定義のあいだにあった権限の文は捨てずに、次の定義のすぐ後ろへ移す（後の create or replace は関数を作り直すので、
-  // 前の revoke が効かなくなる。元と同じ順に当て直せば、同じ権限になる）。次の定義が土台の後のファイルなら外さない（そのファイルは変えない）
+  // 前の revoke が効かなくなる。元と同じ順に当て直せば、同じ権限になる）。次の定義が土台の後のファイルでも外す（足すのは権限の文だけ）
   for (const defs of defsByKey.values()) {
     for (let k = 0; k + 1 < defs.length; k++) {
       const { idx, name } = defs[k];
       const next = defs[k + 1].idx;
-      if (!stmts[idx].early || !stmts[next].early) continue;
+      if (!stmts[idx].early) continue;
       const re = nameRe(name);
       const acl = [];
       let ok = true;

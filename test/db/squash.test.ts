@@ -5,6 +5,7 @@ import pg from "pg";
 import { TEST_DB_URL, closePool, dbAvailable, getPool, resetDatabase } from "./harness";
 import { stripSqlComments } from "../../scripts/sql-strip.mjs";
 import { MIGRATION_FILES } from "../../src/db/migrations";
+import { BASELINE_MIGRATION } from "../../src/db/migration-state";
 
 /**
  * Worker に埋め込むマイグレーション（scripts/gen-migrations.mjs）は、土台までのファイルから後で定義し直される関数の古い定義を外している
@@ -79,4 +80,30 @@ describe.skipIf(!dbAvailable)("畳んだマイグレーション（scripts/sql-s
     const theirs = await snapshot((sql) => ref!.query(sql));
     for (const k of Object.keys(SNAPSHOT).concat("rows")) expect({ [k]: mine[k] }).toEqual({ [k]: theirs[k] });
   });
+
+  // 土台の後のファイルにも外した定義の権限の文を足すことがある（scripts/sql-squash.mjs）。土台の DB（元のファイルをそのまま当てたもの）を
+  // 同梱のマイグレーションで上げても、全部を当てた DB と同じになる
+  it("土台の DB を同梱のマイグレーションで上げても同じ", async () => {
+    const upName = `banto_squash_up_${process.pid}`;
+    await getPool().query(`drop database if exists ${upName}`);
+    await getPool().query(`create database ${upName}`);
+    const url = new URL(TEST_DB_URL!);
+    url.pathname = `/${upName}`;
+    const up = new pg.Client({ connectionString: url.toString() });
+    await up.connect();
+    try {
+      await up.query(SHIM);
+      const dir = join(ROOT, "supabase", "migrations");
+      for (const f of readdirSync(dir).filter((x) => x.endsWith(".sql") && x.replace(/\.sql$/, "") <= BASELINE_MIGRATION).sort()) await up.query(stripSqlComments(readFileSync(join(dir, f), "utf8")));
+      const later = MIGRATION_FILES.filter((m) => m.version > BASELINE_MIGRATION);
+      expect(later.length).toBeGreaterThan(0);
+      for (const m of later) await up.query(m.sql);
+      const mine = await snapshot((sql) => up.query(sql));
+      const theirs = await snapshot((sql) => ref!.query(sql));
+      for (const k of Object.keys(SNAPSHOT).concat("rows")) expect({ [k]: mine[k] }).toEqual({ [k]: theirs[k] });
+    } finally {
+      await up.end();
+      await getPool().query(`drop database if exists ${upName}`).catch(() => undefined);
+    }
+  }, 300_000);
 });

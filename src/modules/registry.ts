@@ -43,6 +43,8 @@ export const MODULES: readonly ModuleDef[] = [
   { id: "product_feed", category: "marketing", name: "mod.product_feed.name", description: "mod.product_feed.description", perm: "marketing", adminPath: "product-feed" },
   // 領収書（適格簡易請求書）。税の計算はコア（src/commerce/tax.ts、0017_tax）、印刷はブラウザ（docs/tax.md）
   { id: "receipt", category: "orders", name: "mod.receipt.name", description: "mod.receipt.description", perm: "settings", adminPath: "receipt" },
+  // 納品書（荷物に入れる紙。金額あり / なしを選べる。1 件・一覧の注文をまとめて、ブラウザで印刷。docs/packing-slip.md）
+  { id: "packing_slip", category: "orders", name: "mod.packing_slip.name", description: "mod.packing_slip.description", perm: "settings", adminPath: "packing-slip" },
   // 配送日時の指定（時間帯はヤマト・佐川で共通の区分）。注文の orders.delivery（0018）に入る（docs/delivery-time.md）
   { id: "delivery_time", category: "orders", name: "mod.delivery_time.name", description: "mod.delivery_time.description", perm: "settings", adminPath: "delivery-time" },
   // 代金引換（支払いを待たずに受付（未入金）で確定し、入金は運営者が記録する。手数料・上限・会員だけ。0157_mod_cod、docs/cod.md）

@@ -341,6 +341,7 @@ export type ShopHere =
   | "layouts"
   | "embed"
   | "receipt"
+  | "packing-slip"
   | "product-fields"
   | "customer-fields"
   | "settings-shipping"
@@ -431,6 +432,7 @@ const NAV: { label: MessageKey; items: NavItem[] }[] = [
           page("settings-members", "/settings/members", "settings.tab_members", "admin|integrations"),
           page("notices", "/notices", "notices.title", "settings"),
           mod("receipt", "receipt", "mod.receipt.name"),
+          mod("packing-slip", "packing_slip", "mod.packing_slip.name"),
           page("settings-advanced", "/settings/advanced", "settings.tab_advanced", "settings"),
         ],
       },
