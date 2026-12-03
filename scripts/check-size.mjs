@@ -8,7 +8,9 @@ import { gzipSync } from "node:zlib";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const BUDGET_BYTES = 1024 * 1024; // 1 MiB（gzip 後）。Workers 無料プランの上限は 3 MB
+// 1 MiB（gzip 後）。Workers 無料プランの上限は 3 MB。
+// v0.14.0 を出すまでの一時的な余裕 4 KiB（メンテナの決定 2026-12-03、docs/knowledge/02-decisions.md）。v0.14.0 で減らして 1 MiB に戻す
+const BUDGET_BYTES = 1024 * 1024 + 4 * 1024;
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const file = join(root, "dist", "workers", "index.js");
 if (!existsSync(file)) {
