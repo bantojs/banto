@@ -299,6 +299,8 @@ POST /api/shops/<shop>/checkout
 }
 ```
 
+GA4 の購入をサーバーから送るショップ（docs/ga4.md「サーバーから送る」、0193）では、本文に `"analytics": { "client_id": "<GA4 の client_id>", "session_id": "<session_id>" }`（`gtag("get", "<測定 ID>", "client_id", …)` で取れる値）を付けると、購入をそのお客様のものとして送ります。形の違う値・送らないショップでは無視します。
+
 `success_url` には同じ照会トークンが `banto_status=<トークン>` として付きます（例: `https://example.com/thanks?order=1&banto_status=…`）。戻り先の画面はクエリから拾うか、`status_token` を連携側のセッションに置いておきます。
 
 0 円の注文は、決済なしでこの時点で確定し、`{ "payment_url": "<success_url>?…&free=1", "free": true, "order_id": "…", "status_token": "…", "status_url": "…" }` が返ります（`payment_url` は完了画面）。

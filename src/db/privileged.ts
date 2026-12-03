@@ -104,6 +104,8 @@ export interface ReservationCustomer extends Omit<OrderInput, "payment_provider"
   customer_id?: string;
   /** 会員のセッションの世代（0012）。customer_id があるときは必須。今の世代と違えば member_session_invalid */
   customer_epoch?: number;
+  /** 0193: GA4 の client_id・session_id（トリガーが reservations.ga_client へ移す。customer には残らない） */
+  analytics?: { client_id: string; session_id?: string };
 }
 
 /** 会員のマイクーポン（0019 の member_coupons） */
@@ -299,7 +301,9 @@ export interface PrivilegedDb {
   /** ログイン中の会員（世代が違えば null） */
   memberGet(shopId: string, customerId: string, epoch: number, withOrders: boolean): Promise<MemberRecord | null>;
   /** ショップごとの秘密の暗号文（0021。今は line_messaging だけ）。無ければ null */
-  shopSecret(shopId: string, purpose: "line_messaging"): Promise<string | null>;
+  shopSecret(shopId: string, purpose: "line_messaging" | "ga4_mp"): Promise<string | null>;
+  /** 0193: GA4 の Measurement Protocol で送る材料（注文の明細・金額・client_id・測定 ID。個人情報は入らない） */
+  ga4OrderFacts(orderId: string, shopId: string): Promise<Ga4OrderFacts | null>;
   /** 注文を LINE で知らせる相手（0021）。会員の注文で LINE と結びついているときだけ */
   /** tracking・shop・line_style は 0179 から（リンクの材料と LINE の見た目。当てる前の DB では無い） */
   orderLineRecipient(
@@ -615,6 +619,19 @@ export interface CheckoutStatusDetail {
   items: { sku: string; name: string; variant: string | null; brand: string | null; category: string | null; price: number; qty: number; discount_jpy: number | null; tax_rate: number | string | null }[];
 }
 
+/** 0193: GA4 の Measurement Protocol の材料 */
+export interface Ga4OrderFacts extends CheckoutStatusDetail {
+  number: number;
+  status: string;
+  created_at: string;
+  total_jpy: number;
+  measurement_id: string | null;
+  /** モジュール ga4 が ON で、サーバーから送る設定（settings.analytics.mp）がある */
+  enabled: boolean;
+  mp_since: string | null;
+  ga: { client_id: string; session_id?: string } | null;
+}
+
 /** 予約の決済ページ（0180、reservations.payment_session） */
 export interface PaymentSessionRef {
   provider: "komoju";
@@ -719,6 +736,7 @@ export function createPrivilegedDb(opts: PrivilegedDbOptions): PrivilegedDb {
     memberLoginPeek: (shopId, challengeId, linkHash) => rpc("member_login_peek", { p_shop_id: shopId, p_challenge_id: challengeId, p_link_hash: linkHash }),
     memberGet: (shopId, customerId, epoch, withOrders) => rpc("member_get", { p_shop_id: shopId, p_customer_id: customerId, p_epoch: epoch, p_with_orders: withOrders }),
     shopSecret: (shopId, purpose) => rpc("shop_secret", { p_shop_id: shopId, p_purpose: purpose }),
+    ga4OrderFacts: (orderId, shopId) => rpc<Ga4OrderFacts | null>("ga4_order_facts", { p_order_id: orderId, p_shop_id: shopId }),
     orderLineRecipient: (orderId, shopId) => rpc("order_line_recipient", { p_order_id: orderId, p_shop_id: shopId }),
     lineTestRecipient: (shopId, email) => rpc("line_test_recipient", { p_shop_id: shopId, p_email: email }),
     lineTestRecipientMember: (shopId, customerId) => rpc("line_test_recipient_member", { p_shop_id: shopId, p_customer_id: customerId }),

@@ -4833,7 +4833,10 @@ export class FakeSupabase {
     if (fn === "attach_reservation_customer") {
       const res = this.tables.reservations.find((r) => r["id"] === args["p_reservation_id"] && r["shop_id"] === args["p_shop_id"] && r["status"] === "pending");
       if (!res) return json({ code: "P0001", message: "reservation_not_found" }, 400);
-      const { shipping_jpy, fee_jpy, payment_method, customer_id, customer_epoch, ...customer } = (args["p_customer"] ?? {}) as Row;
+      const { shipping_jpy, fee_jpy, payment_method, customer_id, customer_epoch, analytics, ...customer } = (args["p_customer"] ?? {}) as Row;
+      // 0193: トリガーが GA4 の client_id を ga_client へ移す（形の違う値は捨てる）
+      const ga = analytics as Record<string, unknown> | undefined;
+      if (ga && /^[0-9]{1,20}\.[0-9]{1,20}$/.test(String(ga["client_id"] ?? ""))) res["ga_client"] = { client_id: ga["client_id"], ...(/^[0-9]{1,20}$/.test(String(ga["session_id"] ?? "")) ? { session_id: ga["session_id"] } : {}) };
       if (customer_id && !this.tables.customers.some((c) => c["shop_id"] === args["p_shop_id"] && c["id"] === customer_id && Number(c["session_epoch"] ?? 0) === Number(customer_epoch ?? -1))) {
         return json({ code: "P0001", message: "member_session_invalid" }, 400);
       }
@@ -4987,6 +4990,24 @@ export class FakeSupabase {
       const id = `res-${++this.seq}`;
       this.tables.reservations.push({ id, shop_id: shopId, status: "pending", items: snapshot, expires_at: new Date(Date.now() + Number(args["p_ttl_seconds"] ?? 900) * 1000).toISOString(), created_at: this.now(), quote_id: quoteId, subject_hash: subject, ip_hash: ipHash });
       return json(id);
+    }
+    if (fn === "ga4_order_facts") {
+      // 0193（本物は test/db/ga4-mp.test.ts）
+      const o = this.tables.orders.find((x) => x["id"] === args["p_order_id"] && x["shop_id"] === args["p_shop_id"]);
+      if (!o) return json(null);
+      const shop = this.tables.shops.find((x) => x["id"] === args["p_shop_id"])!;
+      const st = (shop["settings"] ?? {}) as Record<string, Record<string, unknown> | undefined>;
+      const items = this.tables.order_items.filter((i) => i["order_id"] === o["id"]).map((i) => {
+        const k = this.tables.skus.find((x) => x["id"] === i["sku_id"]);
+        const pr = k ? this.tables.products.find((x) => x["id"] === k["product_id"]) : undefined;
+        const cat = pr?.["category_id"] ? this.tables.categories.find((x) => x["id"] === pr["category_id"]) : undefined;
+        return { sku: k?.["code"] ?? "", name: i["item_name"] ?? pr?.["name"] ?? "", variant: i["item_variant"] ?? k?.["name"] ?? null, brand: pr?.["brand"] ?? null, category: cat?.["name"] ?? null, price: i["unit_price_jpy"], qty: i["qty"], discount_jpy: i["discount_jpy"] ?? 0, tax_rate: i["tax_rate"] ?? null };
+      });
+      const discounts = Array.isArray(o["discounts"]) ? (o["discounts"] as Record<string, unknown>[]) : [];
+      const res = this.tables.reservations.find((r) => r["id"] === o["reservation_id"]);
+      return json({ number: o["number"], status: o["status"], created_at: o["created_at"], total_jpy: o["total_jpy"], shipping_jpy: o["shipping_jpy"] ?? 0, fee_jpy: o["fee_jpy"] ?? 0, discount_jpy: o["discount_jpy"] ?? 0,
+        coupons: discounts.map((d) => d["code"]).filter((c) => typeof c === "string" && c), shipping_tax_rate: o["shipping_tax_rate"] ?? null, tax_rounding: o["tax_rounding"] ?? null,
+        measurement_id: st["analytics"]?.["ga4_id"] ?? null, mp_since: st["analytics"]?.["mp_since"] ?? null, enabled: st["modules"]?.["ga4"] === true && st["analytics"]?.["mp"] === true, ga: res?.["ga_client"] ?? null, items });
     }
     if (fn === "checkout_status") {
       // 0035: quote の識別子で最新の予約を引き、注文があれば confirmed

@@ -18,6 +18,13 @@ export function ga4Id(settings: Record<string, unknown> | null | undefined): str
   return typeof id === "string" && GA4_ID_RE.test(id) ? id : null;
 }
 
+/** サーバーから購入を送る設定が効いているか（モジュールが ON・測定 ID がある・settings.analytics.mp。0193、src/modules/ga4/mp.ts）。このときブラウザは purchase を送らない */
+export function ga4MpOn(settings: Record<string, unknown> | null | undefined): boolean {
+  if (!moduleEnabled(settings, GA4_MODULE) || !ga4Id(settings)) return false;
+  const a = settings?.["analytics"];
+  return Boolean(a && typeof a === "object" && !Array.isArray(a) && (a as Record<string, unknown>)["mp"] === true);
+}
+
 // page_view は GA4 の config が自分で送るので重ねない。記事は GA4 の決まったイベントが無いので view_article（独自のイベント）
 const GA4_EVENT: Record<ShopEvent["type"], string | null> = {
   product_view: "view_item",
@@ -76,9 +83,10 @@ export function ga4Params(e: ShopEvent): Record<string, unknown> {
 /** <script> の中に置く JSON（</script> や <!-- で抜けさせない） */
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
-export function ga4Tags(id: string, events: readonly ShopEvent[]): HeadTag[] {
+export function ga4Tags(id: string, events: readonly ShopEvent[], opts: { serverPurchase?: boolean } = {}): HeadTag[] {
   const calls = events
-    .filter((e) => GA4_EVENT[e.type])
+    // サーバーから送るショップ（0193）は、二重に数えないよう purchase をブラウザから送らない
+    .filter((e) => GA4_EVENT[e.type] && !(opts.serverPurchase && e.type === "purchase"))
     .map((e) => `gtag("event",${scriptJson(GA4_EVENT[e.type])},${scriptJson(ga4Params(e))});`)
     .join("");
   return [
@@ -91,6 +99,6 @@ export const ga4Head: StorefrontHeadContributor = {
   module: GA4_MODULE,
   tags(shop: PublicShop, events) {
     const id = moduleEnabled(shop.settings, GA4_MODULE) ? ga4Id(shop.settings) : null;
-    return id ? ga4Tags(id, events) : [];
+    return id ? ga4Tags(id, events, { serverPurchase: ga4MpOn(shop.settings) }) : [];
   },
 };
