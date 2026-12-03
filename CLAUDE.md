@@ -253,7 +253,7 @@ Node 向けの実行ファイルは esbuild で `dist/node/server.js` に束ね�
 - コミットは Conventional Commits（`feat:` `fix:` `docs:` `chore:`）。
 - テストは `vitest`。RLS と RPC のテストは実 PostgreSQL に対して流す（`test/db/`）。
   `BANTO_TEST_DB_URL` が指す DB に `supabase/test/auth_shim.sql`（Supabase の auth スキーマ・ロール・既定権限の最小再現）と
-  全マイグレーションを適用してから走る。Supabase CLI（`npx supabase start`、54322）に向けても、素の `postgres:16` に向けても同じテストが通ること。
+  全マイグレーションを適用してから走る。Supabase CLI（`npx supabase start`、54322）に向けても、素の `postgres:16` / `postgres:19`（selfhost の版）に向けても同じテストが通ること。
   CI は後者で回す。シムは本番 Supabase には適用しない。
 - DB テストは `test/db/harness.ts` の `asAnon` / `asUser(uid)` / `asService` で、PostgREST と同じく
   `request.jwt.claims` を set してから `set role` して実行する。superuser で直接叩くテストは RLS を素通りするので、検証にならない。

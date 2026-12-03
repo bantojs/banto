@@ -26,6 +26,8 @@ const EXTENSION_FUNCTIONS = new Set([
   "armor", "crypt", "dearmor", "decrypt", "decrypt_iv", "digest", "encrypt", "encrypt_iv", "gen_random_bytes", "gen_random_uuid", "gen_salt", "hmac",
   "pgp_armor_headers", "pgp_key_id", "pgp_pub_decrypt", "pgp_pub_decrypt_bytea", "pgp_pub_encrypt", "pgp_pub_encrypt_bytea",
   "pgp_sym_decrypt", "pgp_sym_decrypt_bytea", "pgp_sym_encrypt", "pgp_sym_encrypt_bytea",
+  // pgcrypto 1.4（PostgreSQL 18 から）。FIPS モードかどうかを返すだけ
+  "fips_mode",
 ]);
 
 /** anon（お客様の画面・ヘッドレスの公開 API）が呼べる関数 */
