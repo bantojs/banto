@@ -26,7 +26,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.23",
-    "liquidjs": "10.30.1",
+    "liquidjs": "10.31.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
