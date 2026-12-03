@@ -89,7 +89,7 @@ export async function packingSlipResponse(c: AdminContext, shop: ShopRow, rows: 
   const { db } = owner(c);
   const orders = rows.filter((o) => PRINTABLE.includes(o.status));
   const items = await selectIn<OrderItemRow & { tax_rate?: number | string | null; discount_jpy?: number | null }>(db, "order_items", "order_id,sku_id,qty,item_name,item_variant,unit_price_jpy,tax_rate,discount_jpy", shop.id, "order_id", orders.map((o) => o.id));
-  const skus = await selectIn<SkuRow>(db, "skus", "id,code,name,product_id", shop.id, "id", items.map((i) => i.sku_id).filter((id): id is string => Boolean(id)));
+  const skus = await selectIn<SkuRow>(db, "skus", "id,code,name,product_id,gtin", shop.id, "id", items.map((i) => i.sku_id).filter((id): id is string => Boolean(id)));
   const products = await selectIn<ProductRow>(db, "products", "id,name", shop.id, "id", skus.map((k) => k.product_id));
   const skuById = new Map(skus.map((k) => [k.id, k]));
   const nameOf = new Map(products.map((p) => [p.id, p.name]));
@@ -101,7 +101,7 @@ export async function packingSlipResponse(c: AdminContext, shop: ShopRow, rows: 
         const sku = i.sku_id ? skuById.get(i.sku_id) : undefined;
         // 取り込んだ過去の注文は取り込んだ時点の品名（0023）
         const name = [i.item_name ?? (sku && nameOf.get(sku.product_id)), i.item_variant ?? sku?.name].filter(Boolean).join(" / ");
-        return { code: sku?.code ?? null, name, qty: i.qty, unit_price_jpy: i.unit_price_jpy, tax_rate: i.tax_rate ?? null, discount_jpy: i.discount_jpy ?? 0 };
+        return { code: sku?.code ?? null, gtin: sku?.gtin?.trim() || null, name, qty: i.qty, unit_price_jpy: i.unit_price_jpy, tax_rate: i.tax_rate ?? null, discount_jpy: i.discount_jpy ?? 0 };
       }),
   }));
   const settings = packingSlipSettings(shop);

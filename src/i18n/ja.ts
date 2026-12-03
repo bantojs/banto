@@ -1551,6 +1551,7 @@ export const ja = {
   "slip.where": "取り消し・返金の注文には出しません。まとめての印刷は、注文の一覧の条件（未発送など）で絞った、表示中の 1 ページ分（最大 50 件）です。",
   "slip.buyer": "ご注文者 {name} 様",
   "slip.phone": "TEL {phone}",
+  "slip.jan": "JAN コード",
   "slip.order_date": "ご注文日 {date}",
   "slip.count": "数量の合計",
   "slip.count_orders": "{n} 件",
