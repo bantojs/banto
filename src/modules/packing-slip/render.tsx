@@ -83,6 +83,7 @@ function Slip(p: { o: SlipOrder; s: PackingSlipSettings; prices: boolean; shopSe
         <div class="to">
           <div class="pre">{addressLines(o.shipping_address)}</div>
           <div>{tf("receipt.to", { name: to })}</div>
+          {typeof o.shipping_address?.["phone"] === "string" && o.shipping_address["phone"] ? <div>{tf("slip.phone", { phone: o.shipping_address["phone"] as string })}</div> : null}
           {o.customer_name && o.customer_name !== to ? <div>{tf("slip.buyer", { name: o.customer_name })}</div> : null}
         </div>
         <div class="r">

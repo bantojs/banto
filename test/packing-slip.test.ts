@@ -42,6 +42,7 @@ describe("管理画面", () => {
     expect(html).toContain("納品書");
     expect(html).toContain("山田 太郎 様");
     expect(html).toContain("〒100-0001");
+    expect(html).toContain("TEL 0312345678");
     expect(html).toContain("TEE-M");
     expect(html).toContain("Tシャツ / M");
     expect(html).toContain("¥6,500");
