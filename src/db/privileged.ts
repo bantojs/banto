@@ -598,10 +598,21 @@ export interface ImageImportJob {
 /** checkout_status（0035）の応答。confirmed のときだけ order が入る */
 export interface CheckoutStatusResult {
   status: "pending" | "confirmed" | "released" | "not_found";
-  order: { number: number; status: string; total_jpy: number; payment_provider: string | null; created_at: string } | null;
+  order: ({ number: number; status: string; total_jpy: number; payment_provider: string | null; created_at: string } & Partial<CheckoutStatusDetail>) | null;
   expires_at: string | null;
   /** 0180 から: KOMOJU の決済ページのある未確定の予約（お支払いに戻れる） */
   resumable?: boolean;
+}
+
+/** 0192 から: 確定した注文の明細と金額の内訳（GA4 の purchase。個人情報は入らない） */
+export interface CheckoutStatusDetail {
+  shipping_jpy: number;
+  fee_jpy: number;
+  discount_jpy: number;
+  coupons: string[];
+  shipping_tax_rate: number | string | null;
+  tax_rounding: string | null;
+  items: { sku: string; name: string; variant: string | null; brand: string | null; category: string | null; price: number; qty: number; discount_jpy: number | null; tax_rate: number | string | null }[];
 }
 
 /** 予約の決済ページ（0180、reservations.payment_session） */

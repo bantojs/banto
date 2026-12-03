@@ -13,18 +13,38 @@ export interface ShopEventItem {
   name: string;
   /** SKU の名前（M・白 など） */
   variant?: string;
-  /** 税込の単価（円） */
+  /** 税込の単価（円。値引きの前） */
   price: number;
   quantity?: number;
+  /** ブランド（0192 から。分かるときだけ） */
+  brand?: string;
+  /** 主カテゴリーの名前（分かるときだけ） */
+  category?: string;
+  /** 1 個あたりの値引き（円。購入のときだけ） */
+  discount?: number;
 }
 
 export interface ShopEvent {
-  type: "product_view" | "cart_add" | "cart_view" | "checkout_start" | "purchase" | "article_view" | "page_view";
-  /** 税込の金額（円） */
+  /**
+   * list_view（商品の一覧）・cart_remove（カートから減らした）・shipping_info（配送先を入れた = 最終確認画面）・payment_info（支払い方法を決めた = 最終確認画面）は 2026-12-03 から。
+   * checkout_start は配送先の画面（それまでは最終確認画面）
+   */
+  type: "product_view" | "list_view" | "cart_add" | "cart_remove" | "cart_view" | "checkout_start" | "shipping_info" | "payment_info" | "purchase" | "article_view" | "page_view";
+  /** 税込の金額（円）。purchase は支払った額（送料・手数料を含む） */
   value_jpy: number;
   items: ShopEventItem[];
   /** purchase のときの注文番号 */
   order_number?: number;
+  /** purchase: 送料・手数料・うち消費税（円） */
+  shipping_jpy?: number;
+  fee_jpy?: number;
+  tax_jpy?: number;
+  /** 使ったクーポンのコード（「,」区切り） */
+  coupon?: string;
+  /** payment_info: 支払い方法（stripe・komoju:konbini・cod など） */
+  payment_type?: string;
+  /** list_view: どの一覧か（all・category:<スラッグ>・search・tag など）と表示名 */
+  list?: { id: string; name: string };
   /** product_view のときの商品（0107。外部プラグインの条件に使う。ID・カテゴリー・タグだけ） */
   product?: { id: string; category_id?: string | null; tags?: string[] };
   /** article_view（0107）: ブログの記事。著者は記事の欄の文字（自由入力） */

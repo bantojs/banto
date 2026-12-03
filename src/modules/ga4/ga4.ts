@@ -21,23 +21,55 @@ export function ga4Id(settings: Record<string, unknown> | null | undefined): str
 // page_view は GA4 の config が自分で送るので重ねない。記事は GA4 の決まったイベントが無いので view_article（独自のイベント）
 const GA4_EVENT: Record<ShopEvent["type"], string | null> = {
   product_view: "view_item",
+  list_view: "view_item_list",
   cart_add: "add_to_cart",
+  cart_remove: "remove_from_cart",
   cart_view: "view_cart",
   checkout_start: "begin_checkout",
+  shipping_info: "add_shipping_info",
+  payment_info: "add_payment_info",
   purchase: "purchase",
   article_view: "view_article",
   page_view: null,
 };
 
-/** 出来事 → GA4 の EC のイベントの引数（https://developers.google.com/analytics/devguides/collection/ga4/ecommerce） */
+/** GA4 の items の 1 行。price は値引きの後の単価、discount は 1 個あたりの値引き（GA4 の決まり） */
+function ga4Item(i: ShopEvent["items"][number], index?: number): Record<string, unknown> {
+  const discount = i.discount && i.discount > 0 ? i.discount : 0;
+  return {
+    ...(i.sku ? { item_id: i.sku } : {}),
+    item_name: i.name,
+    ...(i.variant ? { item_variant: i.variant } : {}),
+    ...(i.brand ? { item_brand: i.brand } : {}),
+    ...(i.category ? { item_category: i.category } : {}),
+    price: i.price - discount,
+    ...(discount ? { discount } : {}),
+    ...(i.quantity ? { quantity: i.quantity } : {}),
+    ...(index !== undefined ? { index } : {}),
+  };
+}
+
+/**
+ * 出来事 → GA4 の EC のイベントの引数（https://developers.google.com/analytics/devguides/collection/ga4/ecommerce）。
+ * value は明細の合計（price × quantity。GA4 の決まりで送料・税を含めない）。数量の無い出来事（商品を見た・一覧）は出来事の金額。
+ * 送料・手数料は shipping、消費税は tax に分けて送る。
+ */
 export function ga4Params(e: ShopEvent): Record<string, unknown> {
   if (e.type === "article_view" && e.article) return { article_id: e.article.id, blog: e.article.blog, ...(e.article.author ? { author: e.article.author } : {}) };
+  const items = e.items.map((i, n) => ga4Item(i, e.type === "list_view" ? n : undefined));
+  const counted = e.items.length > 0 && e.items.every((i) => i.quantity);
+  const value = counted ? e.items.reduce((sum, i) => sum + (i.price - (i.discount && i.discount > 0 ? i.discount : 0)) * (i.quantity ?? 0), 0) : e.value_jpy;
+  if (e.type === "list_view") return { ...(e.list ? { item_list_id: e.list.id, item_list_name: e.list.name } : {}), items };
   return {
     currency: "JPY",
-    value: e.value_jpy,
-    items: e.items.map((i) => ({ item_id: i.sku, item_name: i.name, ...(i.variant ? { item_variant: i.variant } : {}), price: i.price, ...(i.quantity ? { quantity: i.quantity } : {}) })),
+    value,
+    items,
     // GA4 は同じ transaction_id の購入を重ねて数えない（完了画面を開き直しても 1 回）
     ...(e.order_number !== undefined ? { transaction_id: String(e.order_number) } : {}),
+    ...(e.shipping_jpy !== undefined || e.fee_jpy !== undefined ? { shipping: (e.shipping_jpy ?? 0) + (e.fee_jpy ?? 0) } : {}),
+    ...(e.tax_jpy !== undefined ? { tax: e.tax_jpy } : {}),
+    ...(e.coupon ? { coupon: e.coupon } : {}),
+    ...(e.payment_type ? { payment_type: e.payment_type } : {}),
   };
 }
 

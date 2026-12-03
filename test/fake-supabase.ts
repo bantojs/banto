@@ -4994,7 +4994,19 @@ export class FakeSupabase {
       const r = rs[rs.length - 1];
       if (!r) return json({ status: "not_found", order: null, expires_at: null });
       const o = this.tables.orders.find((x) => x["reservation_id"] === r["id"]);
-      if (o) return json({ status: "confirmed", expires_at: r["expires_at"] ?? null, order: { number: o["number"], status: o["status"], total_jpy: o["total_jpy"], payment_provider: o["payment_provider"] ?? null, created_at: o["created_at"] } });
+      if (o) {
+        // 0192: 明細と金額の内訳（GA4 の purchase）
+        const items = this.tables.order_items.filter((i) => i["order_id"] === o["id"]).map((i) => {
+          const k = this.tables.skus.find((x) => x["id"] === i["sku_id"]);
+          const pr = k ? this.tables.products.find((x) => x["id"] === k["product_id"]) : undefined;
+          const cat = pr?.["category_id"] ? this.tables.categories.find((x) => x["id"] === pr["category_id"]) : undefined;
+          return { sku: k?.["code"] ?? "", name: i["item_name"] ?? pr?.["name"] ?? "", variant: i["item_variant"] ?? k?.["name"] ?? null, brand: pr?.["brand"] ?? null, category: cat?.["name"] ?? null, price: i["unit_price_jpy"], qty: i["qty"], discount_jpy: i["discount_jpy"] ?? 0, tax_rate: i["tax_rate"] ?? null };
+        });
+        const discounts = Array.isArray(o["discounts"]) ? (o["discounts"] as Record<string, unknown>[]) : [];
+        return json({ status: "confirmed", expires_at: r["expires_at"] ?? null, order: { number: o["number"], status: o["status"], total_jpy: o["total_jpy"], payment_provider: o["payment_provider"] ?? null, created_at: o["created_at"],
+          shipping_jpy: o["shipping_jpy"] ?? 0, fee_jpy: o["fee_jpy"] ?? 0, discount_jpy: o["discount_jpy"] ?? 0, coupons: discounts.map((d) => d["code"]).filter((c) => typeof c === "string" && c),
+          shipping_tax_rate: o["shipping_tax_rate"] ?? null, tax_rounding: o["tax_rounding"] ?? null, items } });
+      }
       return json({ status: r["status"], order: null, expires_at: r["expires_at"] ?? null, resumable: r["status"] === "pending" && Boolean(r["payment_session"]) && Date.parse(String(r["expires_at"])) > Date.now() });
     }
     // 0181: お支払いのお願い（本物は test/db/payment-reminder.test.ts）

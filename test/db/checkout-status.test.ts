@@ -26,6 +26,9 @@ describe.skipIf(!dbAvailable)("注文の状態の照会（0035_checkout_status�
     const confirmed = await status("quote-one-0001");
     expect(confirmed).toMatchObject({ status: "confirmed", order: { number: 1001, status: "paid", total_jpy: expect.any(Number), payment_provider: "stripe", created_at: expect.any(String) } });
     expect(JSON.stringify(confirmed)).not.toMatch(/buyer@example.com|山田|東京都/);
+    // 0192: 明細（品番・商品名・単価・数量・ブランド・主カテゴリー）と金額の内訳（GA4 の purchase）
+    const sku = (await getPool().query<{ code: string; price_jpy: number }>("select code, price_jpy from skus where id = $1", [f.skuId])).rows[0]!;
+    expect(confirmed["order"]).toMatchObject({ shipping_jpy: expect.any(Number), fee_jpy: 0, discount_jpy: 0, coupons: [], items: [{ sku: sku.code, name: expect.any(String), price: sku.price_jpy, qty: 1, discount_jpy: 0 }] });
     const r2 = await reserve("quote-two-0002");
     await asService((c) => c.query("select release_reservation($1, $2)", [r2, f.shopId]));
     expect(await status("quote-two-0002")).toMatchObject({ status: "released", order: null });
