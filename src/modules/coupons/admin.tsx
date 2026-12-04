@@ -18,6 +18,7 @@ import { migrated } from "../../db/migration-state";
 import { moduleEnabled } from "../registry";
 import { customerFields, type CustomerField } from "../../customers/fields";
 import { membersEnabled } from "../../routes/storefront/members";
+import { parseGrantTargets } from "../../coupons/grant-targets";
 import { ADMIN_PAGE_SIZE, Pager, olderThan, readAfter, splitPage, type PagePosition } from "../../routes/admin/paging";
 
 /** 管理画面の一覧の材料を表示する分だけ数える（coupon_stats_for）。docs/knowledge/02-decisions.md 2026-10-26 */
@@ -564,7 +565,7 @@ couponsAdmin.get("/:campaignId", requireOwner, async (c: AdminContext) => {
       <PageHead title={row.name} />
       {f ? <p class={f.kind === "ok" ? "notice" : "error"}>{f.text}</p> : null}
       <CampaignForm fc={fc} row={row} action={`${fc.base}/${row.id}`} stats={stats[row.id] ?? { used: 0, held: 0 }} link={link} claimUrl={`${shopHome(publicBaseUrl(c), shop)}/coupons`} />
-      <GrantsSection fc={fc} row={row} grants={grants} flash={c.req.query("grants")} memberLinks={can(c.get("shopAccess"), "customers")} />
+      <GrantsSection fc={fc} row={row} grants={grants} flash={c.req.query("grants")} note={grantNote(c)} memberLinks={can(c.get("shopAccess"), "customers")} />
       <form method="post" action={`${fc.base}/${row.id}/delete`}>
         <p class="muted">{t("coupons.delete_hint")}</p>
         <button type="submit">{t("coupons.delete")}</button>
@@ -621,8 +622,20 @@ async function loadGrants(c: AdminContext, shopId: string, campaignId: string, a
   return { counts: Object.fromEntries(GRANT_STATUSES.map((st, i) => [st, counts[i]!])) as Record<GrantRow["status"], number>, ...splitPage(rows, (g) => g.created_at), paged: Boolean(after) };
 }
 
+/** 宛先を書いて発行したときの数（?n=&skip=&miss=）。無い・形が違えば出さない */
+function grantNote(c: AdminContext): { n: number; skip: number; miss: number } | undefined {
+  const num = (k: string) => {
+    const v = c.req.query(k);
+    return v !== undefined && /^\d{1,5}$/.test(v) ? Number(v) : null;
+  };
+  const n = num("n");
+  const skip = num("skip");
+  const miss = num("miss");
+  return n === null || skip === null || miss === null ? undefined : { n, skip, miss };
+}
+
 /** memberLinks: 「会員（1 人）」を会員の詳細へのリンクにする（項目 customers の人だけ、0191。名前・メールは出さない） */
-function GrantsSection({ fc, row, grants, flash, memberLinks }: { fc: FormContext; row: CouponCampaignRow; grants: Awaited<ReturnType<typeof loadGrants>>; flash?: string; memberLinks: boolean }) {
+function GrantsSection({ fc, row, grants, flash, note, memberLinks }: { fc: FormContext; row: CouponCampaignRow; grants: Awaited<ReturnType<typeof loadGrants>>; flash?: string; note?: { n: number; skip: number; miss: number }; memberLinks: boolean }) {
   const base = `${fc.base}/${row.id}/grants`;
   const count = (s: GrantRow["status"]) => grants.counts[s];
   const total = GRANT_STATUSES.reduce((n, st) => n + grants.counts[st], 0);
@@ -633,6 +646,7 @@ function GrantsSection({ fc, row, grants, flash, memberLinks }: { fc: FormContex
       {flash === "issued" ? <p class="notice">{t("grants.issued")}</p> : null}
       {flash === "none" ? <p class="error">{t("grants.none_issued")}</p> : null}
       {flash === "invalid" ? <p class="error">{t("grants.invalid")}</p> : null}
+      {note && (flash === "issued" || flash === "none") ? <p class="muted">{tf("grants.result", note)}</p> : null}
       <p>{tf("grants.counts", { available: count("available"), held: count("held"), used: count("used"), revoked: count("revoked") })}</p>
       {membersEnabled(fc.shop) ? (
         <form method="post" action={`${base}/members`}>
@@ -642,6 +656,7 @@ function GrantsSection({ fc, row, grants, flash, memberLinks }: { fc: FormContex
           </label>
           <label for="emails">{t("grants.emails")}</label>
           <textarea id="emails" name="emails" rows={3} placeholder="a@example.com"></textarea>
+          <p class="muted">{t("grants.emails_hint")}</p>
           <p>
             <button type="submit">{t("grants.issue")}</button>
           </p>
@@ -697,14 +712,19 @@ function GrantsSection({ fc, row, grants, flash, memberLinks }: { fc: FormContex
   );
 }
 
-async function issue(c: AdminContext, customerIds: string[], count: number): Promise<Response> {
+/** miss: 宛先の欄の、読めない行と会員が見つからなかったメールアドレスの数（発行の結果の知らせに添える） */
+async function issue(c: AdminContext, customerIds: string[], count: number, note?: { miss: number }): Promise<Response> {
   const shop = await scope(c);
   if (!shop) return c.notFound();
   const id = param(c, "campaignId");
   const back = `/admin/shops/${shop.id}/modules/coupons/${id}`;
   try {
     const r = await owner(c).db.rpc<{ issued: number }>("coupon_grants_issue", { p_shop_id: shop.id, p_campaign_id: id, p_customer_ids: customerIds, p_count: count });
-    return c.redirect(`${back}?grants=${r && r.issued > 0 ? "issued" : "none"}#grants`);
+    const issued = r?.issued ?? 0;
+    // 宛先を書いて発行したときだけ数を添える（すべての会員・使い捨てコードは今まで通り）。
+    // skip = 渡した会員のうち発行しなかった人（このショップの会員でない ID・使っていないクーポンを既に持っている）
+    const extra = note ? `&n=${issued}&skip=${Math.max(0, customerIds.length - issued)}&miss=${note.miss}` : "";
+    return c.redirect(`${back}?grants=${issued > 0 ? "issued" : "none"}${extra}#grants`);
   } catch (e) {
     if (e instanceof DbError) return c.redirect(`${back}?grants=invalid#grants`);
     throw e;
@@ -716,7 +736,6 @@ couponsAdmin.post("/:campaignId/grants/members", requireOwner, async (c: AdminCo
   if (!shop) return c.notFound();
   const f = await formFields(c);
   const { db } = owner(c);
-  let ids: string[];
   // PostgREST は 1 回 1,000 行までなので、ページを送って読む（最大 5,000 人）
   const allCustomers = async () => {
     const out: { id: string; email: string | null }[] = [];
@@ -727,19 +746,24 @@ couponsAdmin.post("/:campaignId/grants/members", requireOwner, async (c: AdminCo
     }
     return out;
   };
-  if (f.all === "on") {
-    ids = (await allCustomers()).map((r) => r.id);
-  } else {
-    const wanted = new Set(
-      (f.emails ?? "")
-        .split(/[\s,、]+/)
-        .map((x) => x.trim().toLowerCase())
-        .filter(Boolean),
-    );
-    if (wanted.size === 0 || wanted.size > 5000) return c.redirect(`/admin/shops/${shop.id}/modules/coupons/${param(c, "campaignId")}?grants=invalid#grants`);
-    ids = (await allCustomers()).filter((r) => r.email && wanted.has(r.email.toLowerCase())).map((r) => r.id);
+  if (f.all === "on") return issue(c, (await allCustomers()).map((r) => r.id), 0);
+  // 会員 ID とメールアドレスを混ぜて書ける。会員 ID はそのまま DB に渡す（ショップの会員でない ID は coupon_grants_issue が飛ばす）
+  const want = parseGrantTargets(f.emails ?? "");
+  const wanted = want.ids.length + want.emails.length;
+  if (wanted === 0 || wanted > 5000) return c.redirect(`/admin/shops/${shop.id}/modules/coupons/${param(c, "campaignId")}?grants=invalid#grants`);
+  const ids = new Set(want.ids);
+  let missEmails = 0;
+  if (want.emails.length > 0) {
+    const byEmail = new Map<string, string>();
+    for (const r of await allCustomers()) if (r.email) byEmail.set(r.email.toLowerCase(), r.id);
+    for (const e of want.emails) {
+      const hit = byEmail.get(e);
+      if (hit) ids.add(hit);
+      else missEmails++;
+    }
   }
-  return issue(c, ids, 0);
+  // メールアドレスと会員 ID で同じ人を書いたときは 1 人に数える（発行も 1 枚）
+  return issue(c, [...ids], 0, { miss: want.bad + missEmails });
 });
 
 couponsAdmin.post("/:campaignId/grants/codes", requireOwner, async (c: AdminContext) => {
