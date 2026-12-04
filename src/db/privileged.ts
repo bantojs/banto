@@ -10,6 +10,9 @@ import { ACTOR_HEADER } from "../audit";
 import { NOTICE_TEXTS_MIGRATION, type NoticeTextRow } from "../notices/templates";
 import type { MemberNewsList } from "../modules/member-news";
 
+/** お知らせの受け取り方（0176: all = メールと LINE、line = LINE だけ。0194: mail = メールだけ） */
+export type NoticeChannel = "all" | "line" | "mail";
+
 export interface PrivilegedDbOptions {
   url: string;
   serviceRoleKey: string;
@@ -184,8 +187,12 @@ export interface MemberRecord {
     /** 0050 から: 「お得な情報やセールの案内を受け取る」（null = 未回答） */
     marketing_consent?: boolean | null;
     /** 0176 から: お知らせの受け取り方（all = メールと LINE、line = LINE だけ）と、LINE だけを選べるか */
-    notice_channel?: "all" | "line";
+    notice_channel?: NoticeChannel;
     notice_line_available?: boolean;
+    /** 0194 から: 「メールだけ」を選べるか・公式アカウントの友だちか・LINE で宣伝を受け取るか（LINE と結びついた会員だけ。ほかは null） */
+    notice_mail_available?: boolean;
+    line_friend?: boolean | null;
+    line_marketing_consent?: boolean | null;
   };
   orders: Record<string, unknown>[];
   /** 0180 から: お支払いが済んでいないお申し込み（KOMOJU） */
@@ -326,7 +333,11 @@ export interface PrivilegedDb {
   /** 0178: 同じく会員の id から（メールアドレスの無い会員にも） */
   lineTestRecipientMember(shopId: string, customerId: string): Promise<{ line_user_id: string; customer_id: string } | null>;
   /** 0176: 会員本人がお知らせの受け取り方を選ぶ（all = メールと LINE、line = LINE だけ） */
-  memberSetNoticeChannel(shopId: string, customerId: string, epoch: number, channel: "all" | "line"): Promise<"ok" | "invalid" | "line_unavailable">;
+  memberSetNoticeChannel(shopId: string, customerId: string, epoch: number, channel: NoticeChannel): Promise<"ok" | "invalid" | "line_unavailable" | "mail_unavailable">;
+  /** 0194: LINE で宣伝を受け取るか（本人の操作。LINE と結びついていなければ line_unavailable の例外） */
+  memberSetLineMarketingConsent(shopId: string, customerId: string, epoch: number, consent: boolean): Promise<boolean>;
+  /** 0194: 公式アカウントの友だちか（Worker が LINE に確かめた結果。LINE と結びついた会員だけ書く） */
+  memberLineFriendRecord(shopId: string, customerId: string, friend: boolean): Promise<boolean>;
   /** お店で試着の申し込み（0025）。在庫を減らし、番号を返す */
   tryonRequest(shopId: string, storeId: string, items: { sku_id: string; qty: number }[], customer: Record<string, unknown>, visitDate: string | null): Promise<{ id: string; number: number }>;
   /** 試着の申し込みのお知らせ用（メール通知プラグイン） */
@@ -742,6 +753,8 @@ export function createPrivilegedDb(opts: PrivilegedDbOptions): PrivilegedDb {
     lineTestRecipientMember: (shopId, customerId) => rpc("line_test_recipient_member", { p_shop_id: shopId, p_customer_id: customerId }),
     noticeLineFallback: async (deliveryId) => (await rpc<number | null>("notice_line_fallback", { p_delivery_id: deliveryId })) ?? 0,
     memberSetNoticeChannel: (shopId, customerId, epoch, channel) => rpc("member_set_notice_channel", { p_shop_id: shopId, p_customer_id: customerId, p_epoch: epoch, p_channel: channel }),
+    memberSetLineMarketingConsent: (shopId, customerId, epoch, consent) => rpc<boolean>("member_set_line_marketing_consent", { p_shop_id: shopId, p_customer_id: customerId, p_epoch: epoch, p_consent: consent }),
+    memberLineFriendRecord: (shopId, customerId, friend) => rpc<boolean>("member_line_friend_record", { p_shop_id: shopId, p_customer_id: customerId, p_friend: friend }),
     tryonRequest: (shopId, storeId, items, customer, visitDate) => rpc("tryon_request", { p_shop_id: shopId, p_store_id: storeId, p_items: items, p_customer: customer, p_visit_date: visitDate }),
     orgInvitationPeek: (tokenHash) => rpc("org_invitation_peek", { p_token_hash: tokenHash }),
     memberTryonRequests: (shopId, customerId, epoch) => rpc("member_tryon_requests", { p_shop_id: shopId, p_customer_id: customerId, p_epoch: epoch }),

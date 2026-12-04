@@ -172,7 +172,8 @@ function mapRpcError(e: unknown): never {
     if (e.is("email_taken")) throw new ApiError("conflict", "email_taken: a member with this email address already exists", 409);
     // 顧客マスタの外部連携（0047）と実店舗の外部コード（0126）。DB の名前が同じなので文言は両方を言う
     if (e.is("external_ref_taken")) throw new ApiError("conflict", "external_ref_taken: another member already has this external_ref (provider + id), or another store of the organization uses this external code", 409);
-    if (e.is("consent_requires_person")) throw new ApiError("invalid", "consent_requires_person: marketing_consent can only be set to true by the customer (checkout / account page); the API may only withdraw it (false)", 400);
+    if (e.is("consent_requires_person")) throw new ApiError("invalid", "consent_requires_person: marketing_consent and line_marketing_consent can only be set to true by the customer (checkout / account page); the API may only withdraw them (false)", 400);
+    if (e.is("invalid_line_marketing_consent")) throw new ApiError("invalid", "invalid_line_marketing_consent: send false to withdraw", 400);
     if (e.is("invalid_storage_key") || e.is("invalid_thumb_key") || e.is("invalid_dimensions") || e.is("invalid_variants") || e.is("invalid_thumb_width")) throw new ApiError("invalid", e.dbMessage.replace(/^(invalid_[a-z_]+).*$/s, "$1"), 400);
     if (e.is("image_ids_mismatch")) throw new ApiError("invalid", "image_ids_mismatch: send every image id of the product exactly once, in the new order (GET /products/{id} lists them)", 400);
     if (e.is("email_change_not_allowed")) throw new ApiError("invalid", "email_change_not_allowed: email addresses can only be changed from the admin screen", 400);

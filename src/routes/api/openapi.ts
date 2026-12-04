@@ -69,7 +69,7 @@ export function openapiDocument(origin: string, version: string): Record<string,
   const externalRef = { type: ["object", "null"], properties: { provider: { ...str, description: "^[a-z][a-z0-9_]{0,31}$（例: hubspot）" }, id: str }, required: ["provider", "id"], additionalProperties: false, description: "外部の顧客マスタでの ID（0047）。ショップ × provider × id で一意。null で外す" };
   const attributes = { type: "object", description: "独自項目の値（0047）。鍵はショップの設定 customer_fields で定義したものだけ。更新は渡した鍵だけ重ね、null で消す", additionalProperties: { type: ["string", "number", "null"] } };
   const consentWrite = { type: "boolean", enum: [false], description: "案内メールの同意（0050）。API で書けるのは false（取り下げ）だけ。true は本人がレジか会員ページで選ぶ（400 consent_requires_person）" };
-  const customer = obj({ id: str, email: str, name: nullableStr, default_address: address, external_ref: externalRef, attributes, marketing_consent: { type: ["boolean", "null"], description: "案内メールの同意（0050）。null = 未回答" }, marketing_consent_at: nullableStr, marketing_consent_source: { type: ["string", "null"], enum: ["checkout", "account", "import", "api", "admin", null] }, notice_channel: { type: "string", enum: ["all", "line"], description: "お知らせの受け取り方（0176、本人だけが選ぶ。読むだけ）。効いているかは注文・試着の hooks の notice_line_only" }, created_at: str, updated_at: str, last_login_at: nullableStr, orders: obj({ count: int, total_jpy: int, last_order_at: nullableStr }), recent_orders: { type: "array", description: "orders:read もあるトークンのときだけ" } });
+  const customer = obj({ id: str, email: str, name: nullableStr, default_address: address, external_ref: externalRef, attributes, marketing_consent: { type: ["boolean", "null"], description: "案内メールの同意（0050）。null = 未回答" }, marketing_consent_at: nullableStr, marketing_consent_source: { type: ["string", "null"], enum: ["checkout", "account", "import", "api", "admin", null] }, notice_channel: { type: "string", enum: ["all", "line", "mail"], description: "お知らせの受け取り方（0176、本人だけが選ぶ。読むだけ。mail は 0194）。効いているかは注文・試着の hooks の notice_line_only / notice_mail_only" }, line_marketing_consent: { type: ["boolean", "null"], description: "LINE で宣伝を受け取るか（0194）。null = 決めていない（送る）。false の会員には line:send が declined。更新では false だけ受ける（true は consent_requires_person）" }, line_marketing_consent_at: nullableStr, created_at: str, updated_at: str, last_login_at: nullableStr, orders: obj({ count: int, total_jpy: int, last_order_at: nullableStr }), recent_orders: { type: "array", description: "orders:read もあるトークンのときだけ" } });
   const list = (item: unknown) => obj({ items: { type: "array", items: item }, total: int, limit: int, offset: int });
   return {
     openapi: "3.1.0",
@@ -383,11 +383,11 @@ export function openapiDocument(origin: string, version: string): Record<string,
       },
       "/customers/{id}/line-message": {
         post: {
-          summary: "ショップの LINE 公式アカウントから会員に 1 通送る（line:send、0105、docs/line.md §4）。LINE の利用者 ID は返さない。status: sent / no_line / not_friend / quota。LINE の一時的な失敗は 502（同じ Idempotency-Key で送り直す）",
+          summary: "ショップの LINE 公式アカウントから会員に 1 通送る（line:send、0105、docs/line.md §4）。LINE の利用者 ID は返さない。status: sent / no_line / not_friend / quota / declined（会員が LINE での宣伝を断った、0194。月の数に入れない）。LINE の一時的な失敗は 502（同じ Idempotency-Key で送り直す）",
           security: bearer,
           parameters: [...idPath, { name: "Idempotency-Key", in: "header", required: true, schema: str, description: "8〜64 字の英数字・- ・_。送り直すときは同じキー" }],
           requestBody: { content: { "application/json": { schema: obj({ text: str, image_url: str, buttons: obj({ text: str, actions: { type: "array", items: obj({ label: str, url: str }, ["label", "url"]) } }, ["text", "actions"]) }, ["text"]) } } },
-          responses: { 200: resp("ok", obj({ id: str, status: { type: "string", enum: ["sent", "no_line", "not_friend", "quota"] }, limit: int, count: int })), ...errors },
+          responses: { 200: resp("ok", obj({ id: str, status: { type: "string", enum: ["sent", "no_line", "not_friend", "quota", "declined"] }, limit: int, count: int })), ...errors },
         },
       },
       "/dialogs": {

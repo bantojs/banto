@@ -11,7 +11,7 @@
 export const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
 
 /** 結果。sent 以外は送っていない（failed は LINE の側の一時的な失敗。同じキーで送り直せる） */
-export type LineSendStatus = "sent" | "no_line" | "not_friend" | "quota" | "failed";
+export type LineSendStatus = "sent" | "no_line" | "not_friend" | "quota" | "failed" | "declined";
 
 export const LINE_TEXT_MAX = 2000;
 export const LINE_BUTTONS_TEXT_MAX = 160;

@@ -106,6 +106,8 @@ export const lineBuyerNotify: BundledPlugin = {
   },
   requiredSecrets: [],
   async handle(ctx: PluginContext) {
+    // 「メールだけ」の知らせ（0194）: お客様が選び、メールで確かに送れると DB が決めたもの（payload の notice_mail_only）。LINE では送らない
+    if (ctx.envelope.data["notice_mail_only"] === true) return;
     // 「LINE だけ」の知らせ（0176）: 決めたのは hooks を積んだときの DB（payload の notice_line_only）。
     // LINE で届けられないとその場で分かったら、同じ知らせを「メール通知」に配り直す。再送の末の失敗は DB のトリガーが配り直す
     const lineOnly = ctx.envelope.data["notice_line_only"] === true;

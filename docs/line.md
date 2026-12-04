@@ -44,8 +44,35 @@ LINE と結びついた会員は、会員ページの「ご注文のお知らせ
   - 「メール通知」が無効・注文のメールを外部プラグインに任せている（`skip_orders`・`skip_tryon`）ときは、配り直しても送りません。
   - LINE に送っている最中にプラグインを止めた・Cron が打ち切られた、のような重なりでは、LINE とメールの両方が届くことがまれにあります（届かないよりは重ねる側に倒しています）。
 - 外部プラグインでメールを送るショップは、hooks の中身の `notice_line_only` を見てお客様あてを送らないようにしてください（効いているときだけ付きます。会員の設定そのものは AI 用 API の会員 `notice_channel`）。Banto から外部プラグインへの配り直しはしません。
-- ヘッドレス: `GET /members/me` の `notice_channel`・`notice_line_available`、`POST /members/notice-channel` `{ "channel": "all" | "line" }`（docs/headless.md）。Liquid のテーマ: `customer.notice_channel`・`customer.notice_channel_url`（docs/themes.md）。
+- ヘッドレス: `GET /members/me` の `notice_channel`・`notice_line_available`、`POST /members/notice-channel` `{ "channel": "all" | "line" | "mail" }`（`mail` は 0194）（docs/headless.md）。Liquid のテーマ: `customer.notice_channel`・`customer.notice_channel_url`（docs/themes.md）。
 - 運営者は会員の詳細で「LINE だけ」を選んでいるか見られます。
+
+### お知らせをメールだけで受け取る（0194、メンテナの決定 2026-12-04）
+
+LINE と結びついた会員は、同じ欄で **メールだけ** も選べます（LINE で宣伝は受け取りたいが、注文の知らせはメールでまとめたい人のため）。
+
+- 欄に出るのは、メールで確かに送れるとき（会員のメールアドレスがあり、同梱の「メール通知」が有効で、注文のメールを外部プラグインに任せていない）だけです。
+- 効くかは「LINE だけ」と同じく知らせを積むときに 1 回だけ決め、hooks の中身に `"notice_mail_only": true` と書きます。メールで送れない知らせ（「メール通知」がその出来事を受け取らない・止めている、アドレスが無い、お店で試着のメールを任せている）には付けず、今までどおり LINE でも送ります。
+- 印のある知らせは「LINE で購入者に知らせる」が送りません。**メールから LINE への配り直しはしません**（メールは送れたかがその場で分からないため）。
+- 外部プラグインで LINE やメールを送るショップは、`notice_mail_only` を見てください。ヘッドレスは `notice_mail_available` と `{ "channel": "mail" }`。
+
+### 公式アカウントの友だちの状態（0194、メンテナの決定 2026-12-04）
+
+会員が公式アカウントを友だちに追加しているかを Banto が覚えます（`customers.line_friend`: 友だち / 友だちでない（ブロック中を含む）/ 分からない）。
+
+- 確かめるのは、**LINE でログイン・連携した直後**に 1 回（ショップのチャネルアクセストークンでプロフィールを引く。応答を返した後に裏で）と、**LINE で送る口（§4）の結果**（`sent` → 友だち、`not_friend` → 友だちでない）だけです。会員ページを開くたび・Cron で確かめ直すことはしません。LINE の Webhook（友だち追加・ブロックの知らせ）も受けません。
+- そのため、ログインの後にブロックされても、次に LINE でログインするか、LINE で送る口で送るまで「友だち」のままです。
+- LINE の結びつきが外れた・ショップのトークンを消した・入れ直したときは「分からない」に戻します（デプロイの変数 `LINE_CHANNEL_ACCESS_TOKEN` を外したことは分かりません）。友だちの状態が変わっても会員の `updated_at` は動きません（AI 用 API の `updated_since` で写す外部の顧客マスタに、LINE の動きだけで変更として出さないため）。
+- 見られるのは会員本人（会員ページ・ヘッドレス `line_friend`・Liquid `customer.line_friend`）と、運営者の会員の詳細です。LINE の利用者 ID は出しません。AI 用 API には出しません。
+
+### LINE の宣伝の同意（0194、メンテナの決定 2026-12-04）
+
+会員は会員ページで「セール・キャンペーンのお知らせを LINE で受け取る」を外せます（`customers.line_marketing_consent`）。
+
+- 既定（未回答、`null`）は**送る**です（LINE でログインして友だち追加したことを受け取る意思として扱う、今までの動き）。
+- 「受け取る」（`true`）にできるのは本人だけ。外す（`false`）のは本人・運営者（会員の詳細）・AI 用 API（`PATCH /api/v1/customers/{id}` の `line_marketing_consent: false`）のどこからでもできます。
+- 外した会員に §4 の口で送ると、送らずに `declined` を返します（月の上限の数に入れません）。取引の知らせ（§2）は同意にかかわらず送ります。
+- AI 用 API の会員（`customers:read`）に `line_marketing_consent`・`line_marketing_consent_at`。ヘッドレス `POST /members/line-marketing-consent` `{ "consent": true | false }`、Liquid `customer.accepts_line_marketing`・`customer.line_marketing_consent_url`。
 
 ### テスト送信と最近の送信
 
@@ -87,6 +114,7 @@ Content-Type: application/json
   | `no_line` | LINE でログインしていない会員（メールなどへ回すかはプラグインが決める） |
   | `not_friend` | 公式アカウントを友だちに追加していない・ブロックされた（送る前にプロフィールを引いて確かめ、引けなければ送らない。LINE の push は、こうした相手にも成功を返して届けないため） |
   | `quota` | 宣伝の月の上限に届いた（`limit` と `count` も返す） |
+  | `declined` | 会員が LINE の宣伝を受け取らないにしている（0194。送らない・月の数に入れない） |
 - `sent` は LINE が受け付けたという意味です（届いたかは LINE も返しません）。友だちになっていない相手から 1 対 1 のトークでメッセージをもらっていると、LINE は 7 日間はその相手にも届けますが、Banto はプロフィールが引けないので `not_friend` を返します。
 - LINE の側の一時的な失敗は 502 です。**同じ `Idempotency-Key` で送り直してください**。Banto は記録の行の id を LINE の再送キー（`X-Line-Retry-Key`）にするので、重ねて届きません。決まったキー（sent など）で呼ぶと、送らずに同じ結果を返します。
 - **宣伝の月の上限**（日本時間の月ごと、ショップの設定 `line_marketing_limit`、既定 150、0 なら送らない）: 管理画面 → プラグイン →「LINE 公式アカウント」（画面の上のリンク、または「LINE 通知」「LINE で購入者に知らせる」のカードのリンク）で変えます。公式アカウントの料金プランの無料の通数を宣伝で使い切って、注文の知らせが届かなくならないためです。取引の知らせは数えません。今月の数は `GET /api/v1/line/usage`。

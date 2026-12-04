@@ -49,7 +49,8 @@ import { ipHash, linkHash } from "../../members/auth";
 import { privilegedFor } from "../payment-deps";
 import { afterResponse, clearScopedCookie, clientIpFor, csrfGuard, formFields, getScopedCookie, migrationStateFor, navigateOnly, publicBaseUrl, readBodyLimited, setScopedCookie, yen, type Ctx } from "../common";
 import { migrated } from "../../db/migration-state";
-import { NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
+import { recordLineFriend } from "../../line/friend";
+import { LINE_MEMBER_PREFS_MIGRATION, NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
 import { FAVORITES_MAX, favoritesEnabled, parseFavoriteBody } from "../../modules/favorites";
 import { memberNewsEnabled } from "../../modules/member-news";
 import { memberReader } from "../audience-render";
@@ -280,6 +281,7 @@ function privatePage(c: Ctx): void {
 const ACCOUNT_ERRORS: Record<string, MessageKey> = {
   weak: "member.password_weak",
   notice_line_unavailable: "notice_channel.unavailable",
+  notice_mail_unavailable: "notice_channel.mail_unavailable",
   oauth: "member.oauth_failed",
   reauth: "member.reauth_required",
   already_linked: "member.oauth_already_linked",
@@ -386,7 +388,10 @@ members.get("/:shop/account", async (c: Ctx) => {
       receipt: moduleEnabled(s.shop.settings, RECEIPT_MODULE),
       consent: consentCollected(s.shop),
       // お知らせの受け取り方（0176）: LINE と結びつき、ショップが LINE で知らせているときだけ選べる（当てる前の DB には無い = 出さない）
-      noticeChannel: rec.customer.notice_line_available === true ? (rec.customer.notice_channel === "line" ? "line" : "all") : null,
+      noticeChannel: rec.customer.notice_line_available === true ? (rec.customer.notice_channel ?? "all") : null,
+      noticeMailAvailable: rec.customer.notice_mail_available === true,
+      // 0194: LINE と結びついた会員だけ（当てる前の DB には line_marketing_consent の鍵が無い = 出さない）
+      line: "line_marketing_consent" in rec.customer && (rec.customer.providers ?? []).includes("line") ? { friend: rec.customer.line_friend ?? null, marketing: rec.customer.line_marketing_consent !== false } : null,
       coupons: withCoupons ? (coupons ?? []) : null,
       tryon: withTryon
         ? (tryon ?? []).map((r) => ({
@@ -797,23 +802,44 @@ members.post("/:shop/account/address", async (c: Ctx) => {
   return c.redirect(ok ? `${s.shopPath}/account?flash=saved` : `${s.shopPath}/account/login`);
 });
 
-/** お知らせの受け取り方（0176）: メールと LINE（all）か LINE だけ（line）。本人だけが選ぶ。LINE だけは選べるときだけ（DB が確かめる） */
+/**
+ * お知らせの受け取り方（0176）: メールと LINE（all）か LINE だけ（line）、0194 からメールだけ（mail）。本人だけが選ぶ。
+ * line・mail は選べるときだけ（DB が確かめる）
+ */
 members.post("/:shop/account/notice-channel", async (c: Ctx) => {
   const s = await scope(c);
   if (!s) return notFound(c);
   const f = await formFields(c);
-  const channel = f.channel === "line" ? "line" : f.channel === "all" ? "all" : null;
+  const channel = f.channel === "line" || f.channel === "all" || f.channel === "mail" ? f.channel : null;
   if (!channel) return c.redirect(`${s.shopPath}/account`);
   const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!state || !(await migrated(state, NOTICE_CHANNEL_MIGRATION))) return notFound(c);
-  const result: { r: "ok" | "invalid" | "line_unavailable" } = { r: "invalid" };
+  if (!state || !(await migrated(state, channel === "mail" ? LINE_MEMBER_PREFS_MIGRATION : NOTICE_CHANNEL_MIGRATION))) return notFound(c);
+  const result: { r: "ok" | "invalid" | "line_unavailable" | "mail_unavailable" } = { r: "invalid" };
   // 世代が合わなければ（withMember と同じく）セッションを消してログインへ
   const ok = await withMember(c, s, async (db, m) => {
     result.r = await db.memberSetNoticeChannel(s.shop.id, m.cid, m.ep, channel);
     return result.r !== "invalid";
   });
   if (!ok) return c.redirect(`${s.shopPath}/account/login`);
-  return c.redirect(result.r === "ok" ? `${s.shopPath}/account?flash=saved` : `${s.shopPath}/account?error=notice_line_unavailable`);
+  return c.redirect(result.r === "ok" ? `${s.shopPath}/account?flash=saved` : `${s.shopPath}/account?error=notice_${result.r === "mail_unavailable" ? "mail" : "line"}_unavailable`);
+});
+
+/** LINE で宣伝を受け取る（0194）。付けるのは本人の行為（会員ページ・ヘッドレス）だけ。LINE と結びついた会員だけ（DB が確かめる） */
+members.post("/:shop/account/line-marketing-consent", async (c: Ctx) => {
+  const s = await scope(c);
+  if (!s) return notFound(c);
+  const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
+  if (!state || !(await migrated(state, LINE_MEMBER_PREFS_MIGRATION))) return notFound(c);
+  const consent = (await formFields(c)).line_marketing_consent === "1";
+  let unavailable = false;
+  const ok = await withMember(c, s, (db, m) =>
+    db.memberSetLineMarketingConsent(s.shop.id, m.cid, m.ep, consent).catch((e) => {
+      if (e instanceof PrivilegedRpcError && e.is("line_unavailable")) return (unavailable = true);
+      throw e;
+    }),
+  );
+  if (!ok) return c.redirect(`${s.shopPath}/account/login`);
+  return c.redirect(`${s.shopPath}/account?${unavailable ? "error=notice_line_unavailable" : "flash=saved"}`);
 });
 
 /** 「お得な情報やセールの案内を受け取る」（0050）。本人の行為なので会員ページからだけ付けられる。外すのもここから */
@@ -1394,6 +1420,17 @@ members.get("/_oauth/:provider/callback", async (c: Ctx) => {
   }
   const r = await db.memberOauthLogin(st.shop, p, identity.sub, identity.email, identity.emailVerified, st.mode === "link" && st.cid ? { customerId: st.cid, epoch: st.ep ?? -1, ...(st.sid ? { sessionId: st.sid } : {}) } : null);
   if (!r.ok) return fail(r.reason === "already_linked" || r.reason === "other_linked" || r.reason === "reauth" ? r.reason : "oauth");
+  // 公式アカウントの友だちか（0194）: 応答の後に 1 回だけ確かめて覚える（ログインを遅くしない。トークンが無いショップは何もしない）
+  if (p === "line") {
+    const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
+    const config = c.get("adapters").config;
+    await afterResponse(
+      c,
+      (async () => {
+        if (state && (await migrated(state, LINE_MEMBER_PREFS_MIGRATION))) await recordLineFriend({ fetch: c.get("deps").fetch, db, secret, config }, st.shop, r.customer_id, identity.sub);
+      })().catch(() => undefined),
+    );
+  }
   if (st.mode === "link") {
     // 本人に知らせる（0057。盗まれたセッションから連携されても気づけるように）
     const ld = loginDeps(c);

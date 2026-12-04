@@ -12,7 +12,7 @@ const CSV_MAX_ROWS = 5000;
 import { loadShop } from "./shops";
 import { migrated } from "../../db/migration-state";
 import { IDENTITY_IMPORT_MIGRATION } from "./customer-identities";
-import { NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
+import { LINE_MEMBER_PREFS_MIGRATION, NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
 import { LINE_TEST_MEMBER_ID_MIGRATION } from "./line-messaging";
 import { kindsFor, remindersReady } from "./notices";
 import { can } from "./access";
@@ -144,6 +144,7 @@ const DETAIL_FLASH: Record<string, [MessageKey, "notice" | "error"]> = {
   passkeys_reset: ["passkey.admin_reset_done", "notice"],
   attributes_saved: ["customers.attributes_saved", "notice"],
   consent_withdrawn: ["customers.consent_withdrawn", "notice"],
+  line_consent_withdrawn: ["customers.line_consent_withdrawn", "notice"],
   note_saved: ["customers.note_saved", "notice"],
   attributes_invalid: ["customers.attributes_invalid", "error"],
   email_taken: ["customers.email_taken", "error"],
@@ -311,6 +312,8 @@ customers.get("/:shopId/customers", requireOwner, async (c: AdminContext) => {
   );
 });
 
+type LinePrefsRow = { notice_channel: string | null; line_friend?: boolean | null; line_marketing_consent?: boolean | null };
+
 interface MemberOrderRow {
   id: string;
   number: number;
@@ -346,8 +349,14 @@ customers.get("/:shopId/customers/:customerId", requireOwner, async (c: AdminCon
     // ログインの方法（LINE / Google の別だけ。取り込みで結んだかも分かるように、0168 から）
     migrated({ db, cache: c.get("adapters").cache }, IDENTITY_IMPORT_MIGRATION).then((on) => (on ? db.rpc<string[] | null>("customer_login_providers", { p_shop_id: shopId, p_customer_id: customerId }) : null)),
     // お知らせの受け取り方（0176、本人が選ぶ。ここでは見るだけ）
-    migrated({ db, cache: c.get("adapters").cache }, NOTICE_CHANNEL_MIGRATION).then((on) =>
-      on ? db.from<{ notice_channel: string }>("customers").selectOne("notice_channel", { eq: { shop_id: shopId, id: customerId } }).then((x) => x?.notice_channel ?? null) : null,
+    // 0194 から LINE の友だちの状態と LINE の案内の同意も（本人が選ぶ。運営者は同意を外せるだけ）
+    Promise.all([migrated({ db, cache: c.get("adapters").cache }, NOTICE_CHANNEL_MIGRATION), migrated({ db, cache: c.get("adapters").cache }, LINE_MEMBER_PREFS_MIGRATION)]).then(([on, prefs]) =>
+      on
+        ? db
+            .from<LinePrefsRow>("customers")
+            .selectOne(prefs ? "notice_channel,line_friend,line_marketing_consent" : "notice_channel", { eq: { shop_id: shopId, id: customerId } })
+            .then((x) => (x ? { channel: x.notice_channel ?? null, prefs, friend: x.line_friend ?? null, lineMarketing: x.line_marketing_consent ?? null } : null))
+        : null,
     ),
     moduleEnabled(shop.settings, "coupons")
       ? migrated({ db, cache: c.get("adapters").cache }, CUSTOMER_COUPONS_MIGRATION).then((on) =>
@@ -487,13 +496,30 @@ customers.get("/:shopId/customers/:customerId", requireOwner, async (c: AdminCon
                   <dd>{providers.length > 0 ? providers.map((p) => (p === "line" ? "LINE" : p === "google" ? "Google" : p)).join("・") : "-"}</dd>
                 </>
               ) : null}
-              {noticeChannel === "line" ? (
+              {noticeChannel?.channel === "line" || noticeChannel?.channel === "mail" ? (
                 <>
                   <dt>{t("notice_channel.title")}</dt>
                   <dd>
-                    {t("notice_channel.line")}
+                    {t(noticeChannel.channel === "line" ? "notice_channel.line" : "notice_channel.mail")}
                     <br />
-                    <span class="muted">{t("customers.notice_line_hint")}</span>
+                    <span class="muted">{t(noticeChannel.channel === "line" ? "customers.notice_line_hint" : "customers.notice_mail_hint")}</span>
+                  </dd>
+                </>
+              ) : null}
+              {noticeChannel?.prefs && (providers ?? []).includes("line") ? (
+                <>
+                  <dt>{t("customers.line_friend")}</dt>
+                  <dd>{t(noticeChannel.friend === true ? "customers.line_friend_yes" : noticeChannel.friend === false ? "customers.line_friend_no" : "customers.line_friend_unknown")}</dd>
+                  <dt>{t("line_marketing.title")}</dt>
+                  <dd>
+                    {t(noticeChannel.lineMarketing === false ? "customers.consent_no" : "customers.consent_yes")}
+                    {noticeChannel.lineMarketing !== false ? (
+                      <form method="post" action={`${self}/line-consent/withdraw`}>
+                        <button type="submit" class="secondary small">
+                          {t("customers.line_consent_withdraw")}
+                        </button>
+                      </form>
+                    ) : null}
                   </dd>
                 </>
               ) : null}
@@ -835,6 +861,17 @@ customers.post("/:shopId/customers/:customerId/consent/withdraw", requireOwner, 
   const sep = "?";
   await db.rpc("customer_marketing_consent_withdraw", { p_shop_id: shopId, p_customer_id: param(c, "customerId") });
   return c.redirect(`${back}${sep}flash=consent_withdrawn`);
+});
+
+/** LINE の案内の同意を外す（0194）。付けることはできない（本人の行為） */
+customers.post("/:shopId/customers/:customerId/line-consent/withdraw", requireOwner, async (c: AdminContext) => {
+  const { db } = owner(c);
+  const shopId = param(c, "shopId");
+  const shop = await loadShop(c, shopId, "customers");
+  if (!shop) return c.text(t("shop.not_found"), 404);
+  if (!(await migrated({ db, cache: c.get("adapters").cache }, LINE_MEMBER_PREFS_MIGRATION))) return c.text(t("shop.not_found"), 404);
+  await db.rpc("customer_line_marketing_consent_withdraw", { p_shop_id: shopId, p_customer_id: param(c, "customerId") });
+  return c.redirect(`${customerPath(shopId, param(c, "customerId"))}?flash=line_consent_withdrawn`);
 });
 
 customers.post("/:shopId/customers/:customerId/delete", requireOwner, async (c: AdminContext) => {

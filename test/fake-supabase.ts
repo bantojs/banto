@@ -2570,6 +2570,13 @@ export class FakeSupabase {
       cur["marketing_consent"] = false; cur["marketing_consent_at"] = this.now(); cur["marketing_consent_source"] = "admin";
       return json(true);
     }
+    if (fn === "customer_line_marketing_consent_withdraw") {
+      if (!this.ownedShopIds(uid).has(String(args["p_shop_id"]))) return json({ code: "42501", message: "shop_not_found" }, 403);
+      const cur = this.tables.customers.find((c) => c["shop_id"] === args["p_shop_id"] && c["id"] === args["p_customer_id"]);
+      if (!cur || cur["line_marketing_consent"] === false) return json(false);
+      cur["line_marketing_consent"] = false; cur["line_marketing_consent_at"] = this.now(); cur["line_marketing_consent_source"] = "admin";
+      return json(true);
+    }
     if (fn === "member_passkeys_reset") {
       if (!this.ownedShopIds(uid).has(String(args["p_shop_id"]))) return json({ code: "42501", message: "forbidden" }, 403);
       const before = this.memberPasskeys.length;
@@ -3405,6 +3412,12 @@ export class FakeSupabase {
           if (v["marketing_consent"] !== false) return json({ code: "P0001", message: "invalid_marketing_consent" }, 400);
           if (row["marketing_consent"] !== false) { row["marketing_consent"] = false; row["marketing_consent_at"] = this.now(); row["marketing_consent_source"] = "api"; }
         }
+        // 0194: LINE の案内の同意も false（取り下げ）だけ
+        if ("line_marketing_consent" in v) {
+          if (v["line_marketing_consent"] === true) return json({ code: "P0001", message: "consent_requires_person" }, 400);
+          if (v["line_marketing_consent"] !== false) return json({ code: "P0001", message: "invalid_line_marketing_consent" }, 400);
+          if (row["line_marketing_consent"] !== false) { row["line_marketing_consent"] = false; row["line_marketing_consent_at"] = this.now(); row["line_marketing_consent_source"] = "api"; }
+        }
         if ("external_ref" in v) {
           const r = v["external_ref"] as Row | null;
           if (r !== null && (typeof r !== "object" || typeof r["provider"] !== "string" || typeof r["id"] !== "string")) return json({ code: "P0001", message: "invalid_external_ref" }, 400);
@@ -3472,8 +3485,8 @@ export class FakeSupabase {
           if ("email" in values) return json({ code: "P0001", message: "email_change_not_allowed" }, 400);
           const c = members.find((x) => x["id"] === args["p_customer_id"]);
           if (!c) return notFound();
-          const { attributes: _a, external_ref: _r, marketing_consent: _m, ...plain } = values;
-          void _a; void _r; void _m;
+          const { attributes: _a, external_ref: _r, marketing_consent: _m, line_marketing_consent: _l, ...plain } = values;
+          void _a; void _r; void _m; void _l;
           Object.assign(c, plain);
           const err = applyMaster(c, values);
           if (err) return err;
@@ -3945,12 +3958,18 @@ export class FakeSupabase {
         if (!cust) return notFound();
         let row = this.lineMessages.find((m) => m["shop_id"] === shopId && m["idem_key"] === args["p_key"]);
         if (row && row["customer_id"] !== cust["id"]) return json({ code: "P0001", message: "idempotency_key_reused" }, 400);
-        if (row && ["sent", "no_line", "not_friend"].includes(String(row["status"]))) return json({ id: row["id"], status: row["status"], done: true });
+        if (row && ["sent", "no_line", "not_friend", "declined"].includes(String(row["status"]))) return json({ id: row["id"], status: row["status"], done: true });
         const line = this.memberIdentities.find((m) => m["shop_id"] === shopId && m["customer_id"] === cust["id"] && m["provider"] === "line");
         if (!line) {
           if (!row) this.lineMessages.push((row = { id: crypto.randomUUID(), shop_id: shopId, customer_id: cust["id"], idem_key: args["p_key"], status: "no_line" }));
           row["status"] = "no_line";
           return json({ id: row["id"], status: "no_line", done: true });
+        }
+        // 0194: 本人が LINE の案内を断っていたら送らない（月の数に入れない）
+        if (cust["line_marketing_consent"] === false) {
+          if (!row) this.lineMessages.push((row = { id: crypto.randomUUID(), shop_id: shopId, customer_id: cust["id"], idem_key: args["p_key"], status: "declined" }));
+          row["status"] = "declined";
+          return json({ id: row["id"], status: "declined", done: true });
         }
         const shop = this.tables.shops.find((x) => x["id"] === shopId)!;
         const lim = (shop["settings"] as Row | undefined)?.["line_marketing_limit"];
@@ -4248,7 +4267,10 @@ export class FakeSupabase {
               .filter((r) => r["shop_id"] === shopId && r["customer_id"] === c["id"] && r["status"] === "pending" && r["payment_session"] && Date.parse(String(r["expires_at"])) > Date.now())
               .map((r) => ({ reservation_id: r["id"], created_at: r["created_at"], expires_at: r["expires_at"], total_jpy: this.reservationTotal(r), payment_method: r["payment_method"] ?? null, items: (r["items"] as { qty: number }[]).map((i) => ({ name: "商品", qty: i.qty })) }))
           : [];
-        return json({ customer: { id: c["id"], shop_id: shopId, email: c["email"] ?? null, name: c["name"] ?? null, default_address: c["default_address"] ?? null, marketing_consent: c["marketing_consent"] ?? null, has_password: Boolean(c["password_hash"] || c["legacy_password_hash"]), providers }, orders, pending_payments });
+        // 0176・0194: お知らせの受け取り方と LINE の友だち・案内の同意（LINE と結びついた会員だけ値。本物は test/db/line-member-prefs.test.ts）
+        const lineLinked = providers.includes("line");
+        const line = { notice_channel: c["notice_channel"] ?? "all", notice_line_available: lineLinked, notice_mail_available: lineLinked && Boolean(c["email"]), line_friend: lineLinked ? (c["line_friend"] ?? null) : null, line_marketing_consent: lineLinked ? (c["line_marketing_consent"] ?? null) : null };
+        return json({ customer: { id: c["id"], shop_id: shopId, email: c["email"] ?? null, name: c["name"] ?? null, default_address: c["default_address"] ?? null, marketing_consent: c["marketing_consent"] ?? null, has_password: Boolean(c["password_hash"] || c["legacy_password_hash"]), providers, ...line }, orders, pending_payments });
       }
       // 0155: 会員へのお知らせ（本物は test/db/member-news.test.ts。会員の条件は見ない）
       case "member_news_list":
@@ -4300,6 +4322,33 @@ export class FakeSupabase {
         if (!visible(args["p_product_id"])) return json({ code: "P0001", message: "product_not_found" }, 400);
         if (mine().length >= 200 && !mine().some((x) => x["product_id"] === args["p_product_id"])) return json({ code: "P0001", message: "favorites_full" }, 400);
         add(args["p_product_id"]);
+        return json(true);
+      }
+      case "member_set_line_marketing_consent": {
+        const c = findCustomer(args["p_customer_id"], args["p_epoch"]);
+        if (!c) return json(false);
+        if (!this.memberIdentities.some((i) => i["shop_id"] === shopId && i["customer_id"] === c["id"] && i["provider"] === "line")) return json({ code: "P0001", message: "line_unavailable" }, 400);
+        c["line_marketing_consent"] = Boolean(args["p_consent"]);
+        c["line_marketing_consent_at"] = this.now();
+        c["line_marketing_consent_source"] = "account";
+        return json(true);
+      }
+      case "member_set_notice_channel": {
+        const c = findCustomer(args["p_customer_id"], args["p_epoch"]);
+        if (!c) return json("invalid");
+        const ch = args["p_channel"];
+        if (!["all", "line", "mail"].includes(String(ch))) return json("invalid");
+        const linked = this.memberIdentities.some((i) => i["shop_id"] === shopId && i["customer_id"] === c["id"] && i["provider"] === "line");
+        if (ch !== "all" && !linked) return json("line_unavailable");
+        if (ch === "mail" && !c["email"]) return json("mail_unavailable");
+        c["notice_channel"] = ch;
+        return json("ok");
+      }
+      case "member_line_friend_record": {
+        const c = this.tables.customers.find((x) => x["id"] === args["p_customer_id"] && x["shop_id"] === shopId);
+        if (!c || !this.memberIdentities.some((i) => i["shop_id"] === shopId && i["customer_id"] === c["id"] && i["provider"] === "line")) return json(false);
+        c["line_friend"] = Boolean(args["p_friend"]);
+        c["line_friend_checked_at"] = this.now();
         return json(true);
       }
       case "member_set_marketing_consent": {
