@@ -16,7 +16,7 @@ import { NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
 import { LINE_TEST_MEMBER_ID_MIGRATION } from "./line-messaging";
 import { kindsFor, remindersReady } from "./notices";
 import { can } from "./access";
-import { DbError, type Filter } from "../../db/client";
+import { DbError, type DbClient, type Filter } from "../../db/client";
 import { ADMIN_PAGE_SIZE, Pager, olderThan, readAfter, searchRows, splitPage, type PagePosition } from "./paging";
 import { tf } from "../../i18n";
 import { createMailer, sendMail } from "../../mail/send";
@@ -151,6 +151,9 @@ const DETAIL_FLASH: Record<string, [MessageKey, "notice" | "error"]> = {
   note_too_long: ["customers.note_too_long", "error"],
   coupon_revoked: ["customers.coupon_revoked", "notice"],
   coupon_revoke_failed: ["customers.coupon_revoke_failed", "error"],
+  coupon_issued: ["customers.coupon_issued", "notice"],
+  coupon_issue_none: ["customers.coupon_issue_none", "error"],
+  coupon_issue_failed: ["customers.coupon_issue_failed", "error"],
   // この会員に LINE のテスト送信（0178）の結果
   line_test_ok: ["linemsg.test_ok", "notice"],
   line_test_ok_env: ["linemsg.test_ok_env", "notice"],
@@ -352,6 +355,8 @@ customers.get("/:shopId/customers/:customerId", requireOwner, async (c: AdminCon
         )
       : Promise.resolve(null),
   ]);
+  // この会員に発行するキャンペーンの選択肢: クーポンの欄が出ていて、項目 marketing の人だけ（有効で終わっていないもの）
+  const issueCampaigns = coupons && can(access, "marketing") ? await loadIssuableCampaigns(owner(c).db, shopId) : [];
   const fields = customerFields(shop.settings);
   const ref = externalRef(r.external_ref);
   // この会員に LINE のテスト送信（0178）: LINE と結びついた会員で、連携・ショップの設定・会員の項目を持つ人だけ
@@ -419,7 +424,7 @@ customers.get("/:shopId/customers/:customerId", requireOwner, async (c: AdminCon
               )}
             </section>
           ) : null}
-          {coupons ? <CouponsSection shopId={shop.id} self={self} page={coupons} paged={Boolean(couponsAfter)} canRevoke={can(access, "marketing")} canOrders={can(access, "orders")} /> : null}
+          {coupons ? <CouponsSection shopId={shop.id} self={self} page={coupons} paged={Boolean(couponsAfter)} canRevoke={can(access, "marketing")} canOrders={can(access, "orders")} campaigns={issueCampaigns} /> : null}
           <form method="post" action={`${self}/note`} class="card">
             <h2>{t("customers.note")}</h2>
             <textarea name="note" rows={4} maxlength={2000} style="width:100%">
@@ -591,12 +596,31 @@ customers.post("/:shopId/customers/:customerId/note", requireOwner, async (c: Ad
 });
 
 /** 会員の詳細の「クーポン」（0191）。取り消しのボタンは「使える」ものだけ・項目 marketing の人だけ */
-function CouponsSection({ shopId, self, page, paged, canRevoke, canOrders }: { shopId: string; self: string; page: CustomerCouponPage; paged: boolean; canRevoke: boolean; canOrders: boolean }) {
+function CouponsSection({ shopId, self, page, paged, canRevoke, canOrders, campaigns }: { shopId: string; self: string; page: CustomerCouponPage; paged: boolean; canRevoke: boolean; canOrders: boolean; campaigns: IssuableCampaign[] }) {
   const more = couponCursorOf(page.next);
   return (
     <section class="card" id="coupons">
       <h2>{t("customers.coupons")}</h2>
       <p class="muted">{t("customers.coupons_hint")}</p>
+      {canRevoke ? (
+        campaigns.length > 0 ? (
+          <form method="post" action={`${self}/coupons/issue`}>
+            <label for="coupon_campaign">{t("customers.coupon_issue")}</label>
+            <select id="coupon_campaign" name="campaign_id" required>
+              {campaigns.map((x) => (
+                <option value={x.id}>{x.name}</option>
+              ))}
+            </select>{" "}
+            <button type="submit" class="secondary small">
+              {t("grants.issue")}
+            </button>
+          </form>
+        ) : (
+          <p class="muted">
+            {t("customers.coupon_issue_no_campaigns")} <a href={`/admin/shops/${shopId}/modules/coupons`}>{t("mod.coupons.name")}</a>
+          </p>
+        )
+      ) : null}
       {page.items.length === 0 ? (
         <p class="muted">{t("customers.no_coupons")}</p>
       ) : (
@@ -647,6 +671,36 @@ function CouponsSection({ shopId, self, page, paged, canRevoke, canOrders }: { s
     </section>
   );
 }
+
+interface IssuableCampaign {
+  id: string;
+  name: string;
+}
+
+/** この会員に発行できるキャンペーン: 有効で終わっていないもの（新しい順に 100 まで。読めるのは項目 marketing、RLS） */
+async function loadIssuableCampaigns(db: DbClient, shopId: string): Promise<IssuableCampaign[]> {
+  const rows = await db.from<IssuableCampaign & { ends_at: string | null }>("coupon_campaigns").select("id,name,ends_at", { eq: { shop_id: shopId, active: true }, order: "created_at.desc,id.desc", limit: 100 });
+  const now = Date.now();
+  return rows.filter((x) => !x.ends_at || Date.parse(x.ends_at) > now).map(({ id, name }) => ({ id, name }));
+}
+
+/** この会員に 1 枚発行する。中身は「発行して配る」と同じ coupon_grants_issue（項目 marketing を DB が確かめる。使っていないものを既に持っていれば重ねない） */
+customers.post("/:shopId/customers/:customerId/coupons/issue", requireOwner, async (c: AdminContext) => {
+  const shopId = param(c, "shopId");
+  const customerId = param(c, "customerId");
+  const shop = await loadShop(c, shopId, "customers");
+  if (!shop || !UUID_RE.test(customerId) || !moduleEnabled(shop.settings, "coupons")) return c.text(t("shop.not_found"), 404);
+  const self = customerPath(shopId, customerId);
+  const campaignId = (await formFields(c)).campaign_id ?? "";
+  if (!can(c.get("shopAccess"), "marketing") || !UUID_RE.test(campaignId)) return c.redirect(`${self}?error=coupon_issue_failed#coupons`);
+  try {
+    const r = await owner(c).db.rpc<{ issued: number }>("coupon_grants_issue", { p_shop_id: shopId, p_campaign_id: campaignId, p_customer_ids: [customerId], p_count: 0 });
+    return c.redirect(`${self}?${(r?.issued ?? 0) > 0 ? "flash=coupon_issued" : "error=coupon_issue_none"}#coupons`);
+  } catch (e) {
+    if (e instanceof DbError) return c.redirect(`${self}?error=coupon_issue_failed#coupons`);
+    throw e;
+  }
+});
 
 /** 会員のクーポンを取り消す（0191）。読めるのは項目 customers、取り消すのは項目 marketing（DB の coupon_grant_revoke が確かめる） */
 customers.post("/:shopId/customers/:customerId/coupons/:grantId/revoke", requireOwner, async (c: AdminContext) => {
