@@ -12,7 +12,7 @@ import { enabledProviders, loginDeps, memberAddressFrom, membersEnabled, startOA
 import { isProvider } from "../../modules/social-login/providers";
 import { afterResponse, clientIpFor, migrationStateFor, param, publicBaseUrl, publicJsonBody, type Ctx, originIsSelf } from "../common";
 import { migrated } from "../../db/migration-state";
-import { NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
+import { LINE_MEMBER_PREFS_MIGRATION, NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
 import { audienceAttrsOf } from "../../members/audience";
 import { randomToken } from "../../util/signed";
 import { sendAccountChangeNotice, sendPasswordLoginNotice, sendWithdrawNotice } from "../../members/notice";
@@ -289,9 +289,13 @@ membersApi.get("/shops/:shop/members/me", async (c: Ctx) => {
   const consent = consentCollected(s.shop) ? { marketing_consent: rec.customer.marketing_consent ?? null } : {};
   // お知らせの受け取り方（0176）: all / line と、LINE だけを選べるか（当てる前の DB には無い）
   const notice = rec.customer.notice_channel ? { notice_channel: rec.customer.notice_channel, notice_line_available: rec.customer.notice_line_available === true } : {};
+  // 0194: メールだけを選べるか・公式アカウントの友だちか・LINE で宣伝を受け取るか（LINE と結びついた会員だけ値、ほかは null。当てる前の DB には無い）
+  const line = "line_marketing_consent" in rec.customer
+    ? { notice_mail_available: rec.customer.notice_mail_available === true, line_friend: rec.customer.line_friend ?? null, line_marketing_consent: (rec.customer.providers ?? []).includes("line") ? rec.customer.line_marketing_consent !== false : null }
+    : {};
   // お支払いが済んでいないお申し込み（0180、KOMOJU）。POST /checkout/payment に reservation_id で「お支払いに進む・取りやめる」。当てる前の DB には無い
   const pending = rec.pending_payments ? { pending_payments: rec.pending_payments.map((p) => ({ reservation_id: p.reservation_id, created_at: p.created_at, expires_at: p.expires_at, total_jpy: p.total_jpy, items: p.items })) } : {};
-  return c.json({ id: rec.customer.id, email: rec.customer.email, name: rec.customer.name, address: rec.customer.default_address, ...consent, ...notice, orders, ...pending }, 200, { "cache-control": "no-store" });
+  return c.json({ id: rec.customer.id, email: rec.customer.email, name: rec.customer.name, address: rec.customer.default_address, ...consent, ...notice, ...line, orders, ...pending }, 200, { "cache-control": "no-store" });
 });
 
 /** 既定の住所を保存する（会員ページの「住所を保存」と同じ。チェックアウトの欄の初期値になる） */
@@ -322,22 +326,42 @@ membersApi.post("/shops/:shop/members/marketing-consent", async (c: Ctx) => {
 });
 
 /**
- * お知らせの受け取り方（0176）: { channel: "all" | "line" }。本人だけが選ぶ。
- * LINE だけは、LINE と結びつきショップが LINE で知らせているときだけ（でなければ 409 line_unavailable）
+ * お知らせの受け取り方（0176）: { channel: "all" | "line" | "mail" }。本人だけが選ぶ。
+ * LINE だけ・メールだけ（0194）は、LINE と結びつきショップが LINE で知らせているときだけ（でなければ 409 line_unavailable）。
+ * メールだけはメールで確かに送れるときだけ（でなければ 409 mail_unavailable）
  */
 membersApi.post("/shops/:shop/members/notice-channel", async (c: Ctx) => {
   const s = await bearerMember(c);
   if (s instanceof Response) return s;
   const channel = (await body(c))["channel"];
-  if (channel !== "all" && channel !== "line") return c.json({ error: "invalid_request", field: "channel" }, 400);
+  if (channel !== "all" && channel !== "line" && channel !== "mail") return c.json({ error: "invalid_request", field: "channel" }, 400);
   const db = privilegedFor(c);
   if (!db) return c.json({ error: "not_configured" }, 503);
   const deps = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!deps || !(await migrated(deps, NOTICE_CHANNEL_MIGRATION))) return c.json({ error: "migration_required" }, 409);
+  if (!deps || !(await migrated(deps, channel === "mail" ? LINE_MEMBER_PREFS_MIGRATION : NOTICE_CHANNEL_MIGRATION))) return c.json({ error: "migration_required" }, 409);
   const r = await db.memberSetNoticeChannel(s.shop.id, s.member.id, s.member.epoch, channel);
   if (r === "invalid") return c.json({ error: "invalid_member_token" }, 401);
-  if (r === "line_unavailable") return c.json({ error: "line_unavailable" }, 409);
+  if (r !== "ok") return c.json({ error: r }, 409);
   return c.json({ ok: true, notice_channel: channel });
+});
+
+/** LINE で宣伝を受け取る（0194）: { consent: boolean }。本人の行為。LINE と結びついた会員だけ（でなければ 409 line_unavailable） */
+membersApi.post("/shops/:shop/members/line-marketing-consent", async (c: Ctx) => {
+  const s = await bearerMember(c);
+  if (s instanceof Response) return s;
+  const consent = (await body(c))["consent"];
+  if (typeof consent !== "boolean") return c.json({ error: "invalid_request", field: "consent" }, 400);
+  const db = privilegedFor(c);
+  if (!db) return c.json({ error: "not_configured" }, 503);
+  const deps = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
+  if (!deps || !(await migrated(deps, LINE_MEMBER_PREFS_MIGRATION))) return c.json({ error: "migration_required" }, 409);
+  try {
+    const ok = await db.memberSetLineMarketingConsent(s.shop.id, s.member.id, s.member.epoch, consent);
+    return ok ? c.json({ ok: true, line_marketing_consent: consent }) : c.json({ error: "invalid_member_token" }, 401);
+  } catch (e) {
+    if (e instanceof PrivilegedRpcError && e.is("line_unavailable")) return c.json({ error: "line_unavailable" }, 409);
+    throw e;
+  }
 });
 
 // ---------- お気に入り（同梱モジュール favorites、0123、docs/favorites.md） ----------

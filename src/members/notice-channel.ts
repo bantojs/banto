@@ -5,3 +5,10 @@
  * payload に notice_line_only を書く。同梱の「メール通知」は印のある知らせでお客様あてを送らない
  */
 export const NOTICE_CHANNEL_MIGRATION = "0176_notice_channel";
+
+/**
+ * 0194（メンテナの決定 2026-12-04）: 「メールだけ」（mail）・公式アカウントの友だちか（customers.line_friend）・
+ * LINE で宣伝を受け取る同意（customers.line_marketing_consent）。mail はメールで確かに送れるときだけ DB が notice_mail_only の印を書き、
+ * 同梱の「LINE で購入者に知らせる」は印のある知らせを送らない
+ */
+export const LINE_MEMBER_PREFS_MIGRATION = "0194_line_member_prefs";

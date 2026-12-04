@@ -214,8 +214,17 @@ export interface Theme {
     paymentNotice?: string | null;
     /** 「お得な情報やセールの案内を受け取る」の欄を出す（ショップの設定、0050） */
     consent?: boolean;
-    /** お知らせの受け取り方（0176）: all = メールと LINE、line = LINE だけ。LINE と結びつきショップが LINE で知らせているときだけ。null は欄を出さない */
-    noticeChannel?: "all" | "line" | null;
+    /**
+     * お知らせの受け取り方（0176）: all = メールと LINE、line = LINE だけ、mail = メールだけ（0194）。
+     * LINE と結びつきショップが LINE で知らせているときだけ。null は欄を出さない。mail は noticeMailAvailable のときだけ選べる
+     */
+    noticeChannel?: "all" | "line" | "mail" | null;
+    noticeMailAvailable?: boolean;
+    /**
+     * LINE と結びついた会員だけ（0194。ほかは null）。friend は公式アカウントの友だちか（null = 分からない）、
+     * marketing は LINE で宣伝を受け取るか（null = 決めていない → 受け取る扱い）。変えるのは POST `${shopPath}/account/line-marketing-consent`（line_marketing_consent=1）
+     */
+    line?: { friend: boolean | null; marketing: boolean } | null;
     prefectures: readonly string[];
     flash?: string;
     error?: string;
