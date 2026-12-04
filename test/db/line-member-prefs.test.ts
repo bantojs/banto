@@ -70,8 +70,30 @@ describe.skipIf(!dbAvailable)("LINE の会員の設定（0194）", () => {
         expect(await expectDbError(() => withRole(role, role === "anon" ? {} : { sub: f.ownerId }, (c) => c.query("select member_line_friend_record($1, $2, true)", [f.shopId, member])))).toMatch(/permission denied/);
     });
 
-    it("ショップのトークンを消したら・LINE の結びつきが外れたら分からない（null）に戻す", async () => {
+    it("友だちの状態を書いても会員の updated_at は動かない（AI 用 API の updated_since に出さない）", async () => {
       const pool = getPool();
+      await pool.query("update customers set updated_at = '2026-01-01T00:00:00Z' where id = $1", [member]);
+      await rpc("member_line_friend_record", [f.shopId, member, false]);
+      const b = await rpc<Record<string, unknown>>("api_line_message_begin", [tok, member, "key-friend-03"]);
+      await rpc("api_line_message_finish", [tok, b["id"], "sent"]);
+      const c = await cust();
+      expect(c["line_friend"]).toBe(true);
+      expect(new Date(String(c["updated_at"])).toISOString()).toBe("2026-01-01T00:00:00.000Z");
+      // ほかの列の変更は今までどおり動かす
+      await pool.query("update customers set name = '会員2' where id = $1", [member]);
+      expect(new Date(String((await cust())["updated_at"])).getTime()).toBeGreaterThan(Date.parse("2026-01-02T00:00:00Z"));
+    });
+
+    it("ショップのトークンを消したら・入れ直したら・LINE の結びつきが外れたら分からない（null）に戻す", async () => {
+      const pool = getPool();
+      await pool.query("insert into shop_secret_boxes (shop_id, purpose, secret_box) values ($1, 'line_messaging', 'v1.a.b')", [f.shopId]);
+      expect((await cust())["line_friend"]).toBe(true);
+      await pool.query("update shop_secret_boxes set secret_box = 'v1.a.b' where shop_id = $1 and purpose = 'line_messaging'", [f.shopId]);
+      expect((await cust())["line_friend"]).toBe(true);
+      await pool.query("update shop_secret_boxes set secret_box = 'v1.c.d' where shop_id = $1 and purpose = 'line_messaging'", [f.shopId]);
+      expect((await cust())["line_friend"]).toBeNull();
+      await pool.query("delete from shop_secret_boxes where shop_id = $1 and purpose = 'line_messaging'", [f.shopId]);
+      await rpc("member_line_friend_record", [f.shopId, member, true]);
       await pool.query("insert into shop_secret_boxes (shop_id, purpose, secret_box) values ($1, 'line_messaging', 'v1.a.b')", [f.shopId]);
       await pool.query("delete from shop_secret_boxes where shop_id = $1 and purpose = 'line_messaging'", [f.shopId]);
       expect((await cust())["line_friend"]).toBeNull();

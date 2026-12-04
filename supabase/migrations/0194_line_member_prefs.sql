@@ -102,6 +102,27 @@ $$;
 revoke execute on function banto_line_token_gone() from public, anon, authenticated, service_role;
 drop trigger if exists shop_secret_boxes_line_gone on shop_secret_boxes;
 create trigger shop_secret_boxes_line_gone after delete on shop_secret_boxes for each row execute function banto_line_token_gone();
+-- 入れ直した（別の公式アカウントのトークンかもしれない）ときも分からないに戻す。shop_secret_save は on conflict で書き換えるので delete は通らない
+drop trigger if exists shop_secret_boxes_line_replaced on shop_secret_boxes;
+create trigger shop_secret_boxes_line_replaced after update of secret_box on shop_secret_boxes for each row
+  when (old.secret_box is distinct from new.secret_box) execute function banto_line_token_gone();
+
+-- 友だちの状態は LINE の側の事実で、会員の情報の変更ではない。updated_at（AI 用 API の updated_since で外へ写す目印）を動かさない
+-- （0133 を差し替え: 外す列に line_friend・line_friend_checked_at を足す）
+create or replace function banto_customers_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if (to_jsonb(new) - array['orders_count', 'total_spent_jpy', 'last_order_at', 'updated_at', 'line_friend', 'line_friend_checked_at'])
+     is distinct from (to_jsonb(old) - array['orders_count', 'total_spent_jpy', 'last_order_at', 'updated_at', 'line_friend', 'line_friend_checked_at']) then
+    new.updated_at := now();
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function banto_customers_updated_at() from public, anon, authenticated;
 
 -- ---------- B. メールだけ ----------
 -- メールで確かに送れるか: 会員のアドレスがあり、「メール通知」が有効で（p_event があれば）その出来事を受け取り、
