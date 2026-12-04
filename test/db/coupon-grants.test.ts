@@ -39,6 +39,14 @@ describe.skipIf(!dbAvailable)("配布型のクーポン（0019_coupon_grants）"
     expect((await asAnon((c) => c.query("select id from coupon_grants"))).rows).toHaveLength(0);
   });
 
+  it("会員 ID で渡しても、ほかのショップの会員・無い ID には発行しない（管理画面の会員 ID での指定はこれに頼る）", async () => {
+    const stranger = (await getPool().query<{ id: string }>("insert into customers (shop_id, email) values ($1, 'x@example.com') returning id", [other.shopId])).rows[0]!.id;
+    const before = (await getPool().query("select id from coupon_grants")).rows.length;
+    expect(await issue(f.ownerId, [stranger, "00000000-0000-4000-8000-000000000000"], 0)).toEqual({ issued: 0 });
+    expect((await getPool().query("select id from coupon_grants where customer_id = $1", [stranger])).rows).toHaveLength(0);
+    expect((await getPool().query("select id from coupon_grants")).rows).toHaveLength(before);
+  });
+
   it("coupon_lookup がコードから発行済みのクーポンを返し、member_coupons が会員のものを返す", async () => {
     const g = (await getPool().query<{ code: string }>("select code from coupon_grants where customer_id = $1", [member])).rows[0]!;
     const rows = await asService(async (c) => (await c.query<{ r: Record<string, unknown>[] }>("select coupon_lookup($1, $2::text[], null) as r", [f.shopId, [g.code.toLowerCase()]])).rows[0]!.r);

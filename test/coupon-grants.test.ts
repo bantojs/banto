@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { FakeStripe } from "./fake-stripe";
 import { ADDRESS, BASE, Browser, WEBHOOK_SECRET, appWith, memberLogin, memberMail, quoteFrom } from "./helpers";
+import { parseGrantTargets } from "../src/coupons/grant-targets";
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -76,7 +77,7 @@ describe("配布型のクーポン（0019）", () => {
     const page = await (await admin.get(`/admin/shops/${shop.id}/modules/coupons/${campaign.id}`)).text();
     expect(page).toContain("発行して配る");
     const res = await admin.post(`/admin/shops/${shop.id}/modules/coupons/${campaign.id}/grants/members`, { emails: "M@example.com\nnobody@example.com" });
-    expect(res.headers.get("location")).toBe(`/admin/shops/${shop.id}/modules/coupons/${campaign.id}?grants=issued#grants`);
+    expect(res.headers.get("location")).toBe(`/admin/shops/${shop.id}/modules/coupons/${campaign.id}?grants=issued&n=1&skip=0&miss=1#grants`);
     // 同じ会員に重ねて発行しない
     expect((await admin.post(`/admin/shops/${shop.id}/modules/coupons/${campaign.id}/grants/members`, { all: "on" })).headers.get("location")).toContain("grants=none");
     const g = sb.tables.coupon_grants.find((x) => x["customer_id"] === member["id"])!;
@@ -106,6 +107,68 @@ describe("配布型のクーポン（0019）", () => {
     await admin.post(`/admin/shops/${shop.id}/modules/coupons/${campaign.id}/grants/${g["id"]}/revoke`, {});
     expect(g["status"]).toBe("revoked");
     expect((await admin.post(`/admin/shops/${shop.id}/modules/coupons/${campaign.id}/grants/codes`, { count: "0" })).headers.get("location")).toContain("grants=invalid");
+  });
+
+  it("会員 ID でも発行できる: メールアドレスと混ぜてよい・ほかのショップの ID には発行しない・数を知らせる", async () => {
+    const { sb, shop, campaign, app } = setup();
+    const other = sb.addShop(shop["owner_id"] as string, { slug: "other", name: "O" });
+    const now = new Date().toISOString();
+    const noMail = { id: "6f1d1c3e-0000-4000-8000-000000000001", shop_id: shop.id, email: null, name: "LINE の方", created_at: now };
+    const withMail = { id: "6f1d1c3e-0000-4000-8000-000000000002", shop_id: shop.id, email: "w@example.com", name: "W", created_at: now };
+    const elsewhere = { id: "6f1d1c3e-0000-4000-8000-000000000003", shop_id: other.id, email: "x@example.com", name: "X", created_at: now };
+    sb.tables.customers.push(noMail, withMail, elsewhere);
+    const admin = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const url = `/admin/shops/${shop.id}/modules/coupons/${campaign.id}`;
+    const page = await (await admin.get(url)).text();
+    expect(page).toContain("会員 ID");
+    // 大文字の ID・同じ人をメールアドレスでも・ほかのショップの ID・形の合わない行・見つからないアドレス
+    const res = await admin.post(`${url}/grants/members`, { emails: [noMail.id.toUpperCase(), "W@example.com", withMail.id, elsewhere.id, "not-an-id", "nobody@example.com"].join("\n") });
+    const loc = res.headers.get("location")!;
+    expect(loc).toBe(`${url}?grants=issued&n=2&skip=1&miss=2#grants`);
+    const holders = sb.tables.coupon_grants.map((g) => g["customer_id"]);
+    expect(holders.sort()).toEqual([noMail.id, withMail.id]);
+    const shown = await (await admin.get(loc.replace("#grants", ""))).text();
+    expect(shown).toContain("2 人に発行しました");
+    expect(shown).toContain("発行しなかった会員 1 人");
+    // 重ねて書いても、使っていないクーポンを持っている人には重ねない
+    expect((await admin.post(`${url}/grants/members`, { emails: noMail.id })).headers.get("location")).toBe(`${url}?grants=none&n=0&skip=1&miss=0#grants`);
+    // 読める宛先が 1 つも無いときは発行しない
+    expect((await admin.post(`${url}/grants/members`, { emails: "abc\n123" })).headers.get("location")).toContain("grants=invalid");
+    expect(sb.tables.coupon_grants).toHaveLength(2);
+  });
+
+  it("会員の詳細から 1 人に発行する（項目 marketing の人だけ・有効なキャンペーンだけ）", async () => {
+    const { sb, shop, campaign, app } = setup();
+    const camp = { ...campaign, id: "7a2e9c1b-0000-4000-8000-000000000010", name: "LINE の方へ" };
+    const ended = { ...campaign, id: "7a2e9c1b-0000-4000-8000-000000000011", name: "終わったキャンペーン", ends_at: new Date(Date.now() - 86400_000).toISOString() };
+    sb.tables.coupon_campaigns.push(camp, ended);
+    const member = { id: "6f1d1c3e-0000-4000-8000-000000000021", shop_id: shop.id, email: null, name: "LINE の方", created_at: new Date().toISOString() };
+    sb.tables.customers.push(member);
+    const admin = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const self = `/admin/shops/${shop.id}/customers/${member.id}`;
+    const page = await (await admin.get(self)).text();
+    expect(page).toContain("この会員にクーポンを発行する");
+    expect(page).toContain(`<option value="${camp.id}">`);
+    expect(page).not.toContain("終わったキャンペーン");
+    expect((await admin.post(`${self}/coupons/issue`, { campaign_id: camp.id })).headers.get("location")).toBe(`${self}?flash=coupon_issued#coupons`);
+    expect(sb.tables.coupon_grants.filter((g) => g["customer_id"] === member.id)).toHaveLength(1);
+    // もう持っているので重ねない
+    expect((await admin.post(`${self}/coupons/issue`, { campaign_id: camp.id })).headers.get("location")).toBe(`${self}?error=coupon_issue_none#coupons`);
+    // キャンペーンの id の形が違う
+    expect((await admin.post(`${self}/coupons/issue`, { campaign_id: "x" })).headers.get("location")).toBe(`${self}?error=coupon_issue_failed#coupons`);
+    // モジュールが OFF なら出さない・受け付けない
+    shop["settings"] = { ...(shop["settings"] as object), modules: {} };
+    expect(await (await admin.get(self)).text()).not.toContain("この会員にクーポンを発行する");
+    expect((await admin.post(`${self}/coupons/issue`, { campaign_id: camp.id })).status).toBe(404);
+  });
+
+  it("宛先の欄の読み方", () => {
+    expect(parseGrantTargets(" A@example.com, 6F1D1C3E-0000-4000-8000-000000000001、a@example.com\n\nfoo 6f1d1c3e-0000-4000-8000-000000000001 ")).toEqual({
+      ids: ["6f1d1c3e-0000-4000-8000-000000000001"],
+      emails: ["a@example.com"],
+      bad: 1,
+    });
+    expect(parseGrantTargets("")).toEqual({ ids: [], emails: [], bad: 0 });
   });
 
   it("コードの無いキャンペーンを作れる", async () => {

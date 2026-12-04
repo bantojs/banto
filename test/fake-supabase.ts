@@ -2419,7 +2419,8 @@ export class FakeSupabase {
       return json(true);
     }
     if (fn === "coupon_grants_issue") {
-      if (!uid || !this.ownedShopIds(uid).has(args["p_shop_id"] as string)) return json({ code: "42501", message: "shop_not_found" }, 403);
+      // 0024 から項目 marketing
+      if (!uid || !(this.ownedShopIds(uid).has(args["p_shop_id"] as string) || this.memberPerms(uid, args["p_shop_id"]).includes("marketing"))) return json({ code: "42501", message: "shop_not_found" }, 403);
       const c = this.tables.coupon_campaigns.find((x) => x["id"] === args["p_campaign_id"] && x["shop_id"] === args["p_shop_id"]);
       if (!c) return json({ code: "P0001", message: "campaign_not_found" }, 400);
       const days = c["grant_valid_days"] ? Number(c["grant_valid_days"]) : null;
