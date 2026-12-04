@@ -769,6 +769,12 @@ export async function renderAccount(c: Ctx, s: LiquidScope, choice: LiquidChoice
         // お知らせの受け取り方（0176）: all / line。選べないときは null。変えるのは POST notice_channel_url（channel）
         notice_channel: props.noticeChannel ?? null,
         notice_channel_url: props.noticeChannel ? `${s.ctx.shopPath}/account/notice-channel` : null,
+        // 0194: mail（メールだけ）を選べるか。LINE と結びついた会員だけ: 公式アカウントの友だちか（true / false / nil = 分からない）と、
+        // LINE で宣伝を受け取るか（POST line_marketing_consent_url に line_marketing_consent=1、外すときは付けない）
+        notice_mail_available: props.noticeMailAvailable === true,
+        line_friend: props.line?.friend ?? null,
+        accepts_line_marketing: props.line ? props.line.marketing : null,
+        line_marketing_consent_url: props.line ? `${s.ctx.shopPath}/account/line-marketing-consent` : null,
         orders,
         orders_count: orders.length,
         has_account: true,
