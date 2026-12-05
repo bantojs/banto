@@ -12,7 +12,7 @@ import type { Cart, CartItem } from "../cart/cart";
 import { normalizeCart } from "../cart/cart";
 import { openJson, randomToken, sealJson } from "../util/signed";
 import { ipHash, subjectHash } from "../members/auth";
-import { PREFECTURES, describeShipping, freeShippingProgress, freeShippingTarget, isPrefecture, nonSaleSubtotal, parseShippingSettings, shippingQuote, shopFreeTargets, taxRate, type FreeBases, type FreeTarget, type ShippingFreeReason } from "./shipping";
+import { PREFECTURES, describeShipping, freeShippingProgress, freeShippingTarget, isPrefecture, nonSaleSubtotal, parseShippingSettings, postalDigits, remoteAreaFor, shippingQuote, shopFreeTargets, taxRate, type FreeBases, type FreeTarget, type ShippingFreeReason } from "./shipping";
 import type { AddressFormValues, CartLine } from "../themes/types";
 import { PrivilegedRpcError, type PrivilegedDb, type ReserveLimits } from "../db/privileged";
 import { migrated, type MigrationStateDeps } from "../db/migration-state";
@@ -299,6 +299,8 @@ export interface Confirmation {
   shipping_jpy: number;
   /** 送料が 0 円になった理由（0171）: threshold = ○円以上で送料無料・audience = 会員の条件の送料無料（会員特典）。送料がかかるなら null */
   shipping_free_reason: ShippingFreeReason;
+  /** 離島の追加料金（shipping_jpy に含む）。名前（例「沖縄の離島」）と額。無ければ null */
+  shipping_remote: { label: string; surcharge_jpy: number } | null;
   /** 手数料: 代引き手数料（同梱モジュール cod、0157）か支払い方法の手数料（KOMOJU の種類、0170）。無ければ 0 */
   fee_jpy: number;
   /** 手数料の見出し（「代引き手数料」「お支払い手数料」）。手数料が無ければ null */
@@ -386,6 +388,8 @@ export interface Quote {
   shipping: number;
   /** 送料が 0 円になった理由（0171。確認画面の「会員特典」）。署名には入れない（確定の前に引き直す） */
   shippingReason?: ShippingFreeReason;
+  /** 離島の追加料金（送料に含む。名前と額） */
+  shippingRemote?: { label: string; surcharge_jpy: number } | null;
   /** 手数料（代引き 0157・支払い方法 0170）。無ければ 0 */
   fee: number;
   /** KOMOJU の種類（0170）。選んでいなければ null */
@@ -410,6 +414,7 @@ export type QuoteResult =
       invalid?: string[];
       dropped?: string[];
       /** cod_unavailable の理由 */ cod?: CodBlock;
+      /** invalid_address で郵便番号がお届けしない離島のとき、そのまとまりの名前 */ undeliverable?: string;
     };
 
 /** 購入手続きに進める行だけの値付け（店頭のみの行を外す。0149） */
@@ -454,15 +459,25 @@ export function freeBasesOf(priced: { lines: readonly { qty: number; storeOnly?:
  * 送料（0171 の会員の条件ごとの送料無料を含む）。計算は shipping.ts、会員の判定の材料は DB。
  * ゲスト・会員の条件のモジュールが OFF・決まりが無いときは DB に問い合わせない
  */
-async function shippingFor(ctx: QuoteContext, subtotal: FreeBases, state: string): Promise<{ fee: number; free_reason: ShippingFreeReason }> {
+async function shippingFor(ctx: QuoteContext, subtotal: FreeBases, address: { state: string; postal_code: string }): Promise<ShipResult> {
   const settings = ctx.shop.settings ?? {};
   const cfg = parseShippingSettings(settings["shipping"]);
+  // 離島（郵便番号）: お届けしないまとまりなら進めない。足す額は送料無料でもかかる
+  // 地域を決めているショップでは 7 桁でない郵便番号を受けない（打ち間違いで追加料金・お届けしないを外れないように）
+  if (cfg.remote_areas.length > 0 && postalDigits(address.postal_code).length !== 7) return { badPostal: true };
+  const area = remoteAreaFor(cfg, address.postal_code);
+  if (area && area.surcharge_jpy === null) return { undeliverable: area.label };
+  const extra = area?.surcharge_jpy ?? 0;
+  const remote = area && extra > 0 ? { label: area.label, surcharge_jpy: extra } : null;
   const needsMember = Boolean(ctx.member?.id) && cfg.has_member_free && moduleEnabled(settings, AUDIENCES_MODULE) && ctx.memberFreeOver !== undefined;
   // ショップ全体の金額で無料なら、会員の判定は要らない
-  const plain = shippingQuote(cfg, subtotal, state, null);
-  if (!needsMember || plain.fee === 0) return plain;
-  return shippingQuote(cfg, subtotal, state, await ctx.memberFreeOver!());
+  let q = shippingQuote(cfg, subtotal, address.state, null);
+  if (needsMember && q.fee > 0) q = shippingQuote(cfg, subtotal, address.state, await ctx.memberFreeOver!());
+  return { fee: q.fee + extra, base: q.fee, free_reason: q.free_reason, remote };
 }
+
+/** 送料: fee は離島の追加料金を含む、base は送料無料のクーポンで外せる分（追加料金を除く） */
+type ShipResult = { fee: number; base: number; free_reason: ShippingFreeReason; remote: { label: string; surcharge_jpy: number } | null } | { undeliverable: string } | { badPostal: true };
 
 /**
  * KOMOJU の種類と手数料（0170）。手数料の決まりの無いショップは種類を見ない（今までどおり）。
@@ -496,9 +511,11 @@ export async function createQuote(ctx: QuoteContext, cart: Cart, provider: Provi
   if (priced.lines.some((l) => l.short)) return { ok: false, error: "stock", dropped: priced.dropped };
   const settings = ctx.shop.settings ?? {};
   // 送料無料のラインは値引き前の小計で判定する（WooCommerce の既定と同じ）。会員の条件ごとの金額（0171）も
-  const ship = await shippingFor(ctx, freeBasesOf(priced), address.state);
+  const ship = await shippingFor(ctx, freeBasesOf(priced), address);
+  if ("badPostal" in ship) return { ok: false, error: "invalid_address", invalid: ["postal_code"] };
+  if ("undeliverable" in ship) return { ok: false, error: "invalid_address", invalid: ["postal_code"], undeliverable: ship.undeliverable };
   const shipping = ship.fee;
-  const discount = await discountCart(ctx, priced, normalized.coupons, shipping, address.customer_email, provider, method);
+  const discount = await discountCart(ctx, priced, normalized.coupons, ship.base, address.customer_email, provider, method);
   const base = priced.subtotal + shipping - discount.total;
   // 決済事業者の下限（50 円）。代金引換は決済事業者を通らないので当てない
   if (provider !== "cod" && base > 0 && base < MIN_PAYMENT_JPY) return { ok: false, error: "minimum_amount" };
@@ -523,6 +540,7 @@ export async function createQuote(ctx: QuoteContext, cart: Cart, provider: Provi
     address,
     shipping,
     shippingReason: ship.free_reason,
+    shippingRemote: ship.remote,
     fee,
     method: km.method,
     coupons: discount.applied.map((a) => a.code),
@@ -589,6 +607,7 @@ function confirmationOf(ctx: QuoteContext, lines: CartLine[], subtotal: number, 
     subtotal_jpy: subtotal,
     shipping_jpy: quote.shipping,
     shipping_free_reason: quote.shippingReason ?? null,
+    shipping_remote: quote.shippingRemote ?? null,
     fee_jpy: quote.fee,
     fee_label: quote.fee > 0 ? t(quote.provider === "cod" ? "confirm.cod_fee" : "confirm.payment_fee") : null,
     discounts: discount.applied.map((a) => ({ code: a.code, name: a.name, amount_jpy: a.amount_jpy })),
@@ -657,10 +676,12 @@ export async function recheckQuote(
     return { ok: false, error: "changed", fresh: await again(priced.cart) };
   }
   const settings = ctx.shop.settings ?? {};
-  const shipping = (await shippingFor(ctx, freeBasesOf(priced), quote.address.state)).fee;
+  const ship = await shippingFor(ctx, freeBasesOf(priced), quote.address);
+  if ("undeliverable" in ship || "badPostal" in ship) return { ok: false, error: "changed", fresh: await again(priced.cart) };
+  const shipping = ship.fee;
   const samePrices = priced.lines.every((l) => quote.prices[l.sku.id] === l.sku.price_jpy);
   // クーポンも判定し直す（期間が終わった・上限に達した・条件を満たさなくなったら、確認画面を出し直す）
-  const discount = await discountCart(ctx, priced, quote.coupons, shipping, quote.address.customer_email, quote.provider, quote.method);
+  const discount = await discountCart(ctx, priced, quote.coupons, ship.base, quote.address.customer_email, quote.provider, quote.method);
   const sameCoupons = discount.applied.length === quote.coupons.length && discount.applied.every((a) => quote.coupons.includes(a.code));
   // 代引き手数料も引き直す（決まり・上限・会員だけ。0157）
   const base = priced.subtotal + shipping - discount.total;
@@ -1200,6 +1221,7 @@ export function shippingSummary(
   table: { prefecture: string; fee: number }[] | null;
   memberFree: { label: string; freeOver: number; excludeSale: boolean }[];
   freeOverExcludesSale: boolean;
+  remote: { label: string; surcharge: number | null }[];
   taxRate: number;
   viewerFreeOver: number | null;
   viewerFreeMember: boolean;

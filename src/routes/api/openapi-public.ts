@@ -37,7 +37,7 @@ export function publicOpenapiDocument(origin: string, version: string): Record<s
       coupons: { type: ["object", "null"], description: "同梱モジュール coupons が OFF なら null。applied・rejected・discount_jpy・subtotal_after_discount_jpy" },
       tax_rate: int,
       tax_included: bool,
-      shipping: obj({ summary: str, free_over_jpy: nInt, viewer_free_over_jpy: { ...nInt, description: "見る人の送料無料の金額（0171）: 会員トークンの会員が当てはまる会員の条件の金額がショップ全体より低ければそれ。表示の目安（送料は quote で決まる）" }, member_free_applies: { type: "boolean", description: "viewer_free_over_jpy が会員特典の金額か（0171）" }, remaining_for_free_jpy: { ...nInt, description: "送料無料まであといくら（0183 からセール商品を含まない決まりはセール商品を除いた金額で数える）" }, free_over_excludes_sale: { type: "boolean", description: "ショップ全体の送料無料の金額にセール商品を含まない（0183）" }, by_prefecture: { type: ["object", "null"] }, member_free: { type: "array", description: "会員の条件ごとの送料無料（0171）。運営者が名前を付けた決まりだけ: [{ label, free_over_jpy }]" } }),
+      shipping: obj({ summary: str, free_over_jpy: nInt, viewer_free_over_jpy: { ...nInt, description: "見る人の送料無料の金額（0171）: 会員トークンの会員が当てはまる会員の条件の金額がショップ全体より低ければそれ。表示の目安（送料は quote で決まる）" }, member_free_applies: { type: "boolean", description: "viewer_free_over_jpy が会員特典の金額か（0171）" }, remaining_for_free_jpy: { ...nInt, description: "送料無料まであといくら（0183 からセール商品を含まない決まりはセール商品を除いた金額で数える）" }, free_over_excludes_sale: { type: "boolean", description: "ショップ全体の送料無料の金額にセール商品を含まない（0183）" }, by_prefecture: { type: ["object", "null"] }, member_free: { type: "array", description: "会員の条件ごとの送料無料（0171）。運営者が名前を付けた決まりだけ: [{ label, free_over_jpy }]" }, remote_areas: { type: "array", description: "離島などの地域（郵便番号で決まる）: [{ label, surcharge_jpy }]。surcharge_jpy は送料に足す額（送料無料のときも）、null はお届けできない" } }),
       payments: obj({ stripe: bool, komoju: bool, amazon_pay: bool, cod: { ...bool, description: "代金引換（同梱モジュール cod）。金額・会員だけの判定は quote で" } }),
       delivery: { type: ["object", "null"], description: "配送日時の選択肢（同梱モジュール delivery_time）。dates[].value・slots[].value を配送先の delivery_date / delivery_slot に" },
       can_checkout: bool,
@@ -56,7 +56,7 @@ export function publicOpenapiDocument(origin: string, version: string): Record<s
     },
     ["customer_name", "customer_email", "phone", "postal_code", "state", "city", "line1"],
   );
-  const quoted = obj({ quote: { ...str, description: "購入者に見せた内容の署名。POST /checkout にそのまま渡す（1 回限り）" }, expires_at: str, confirmation: any("最終確認画面に表示する内容（特商法）。申込みボタンの直前に全部表示する。項目は docs/headless.md「2. 最終確認画面を表示する」。shipping_free_reason（0171）: audience = 会員の条件による送料無料（会員特典）、threshold = ショップ全体の金額による送料無料、null = 送料がかかる（もともと 0 円を含む）") }, ["quote", "expires_at", "confirmation"]);
+  const quoted = obj({ quote: { ...str, description: "購入者に見せた内容の署名。POST /checkout にそのまま渡す（1 回限り）" }, expires_at: str, confirmation: any("最終確認画面に表示する内容（特商法）。申込みボタンの直前に全部表示する。項目は docs/headless.md「2. 最終確認画面を表示する」。shipping_free_reason（0171）: audience = 会員の条件による送料無料（会員特典）、threshold = ショップ全体の金額による送料無料、null = 送料がかかる（もともと 0 円を含む）。shipping_remote: 離島などの追加料金 { label, surcharge_jpy }（shipping_jpy に含む）か null") }, ["quote", "expires_at", "confirmation"]);
   const tokens = obj({ access_token: { ...str, description: "bm1. で始まる（15 分）。Authorization: Bearer に付ける" }, refresh_token: { ...str, description: "30 日。1 回使うごとに新しいものに置き換わる（使い回すとその端末のセッションが止まる）" }, expires_in: int }, ["access_token", "refresh_token", "expires_in"]);
   const loggedIn = { allOf: [tokens, obj({ member: obj({ id: str, email: str, created: bool }) })] };
   const store = any("実店舗。id・name・住所・hours（曜日ごと）・special_days・today・visit_dates（来店日を選ぶとき）など");
@@ -273,7 +273,7 @@ export function publicOpenapiDocument(origin: string, version: string): Record<s
           security: memberOptional,
           parameters: [shopPath],
           requestBody: body(obj({ cart: str, provider: { type: "string", pattern: "^(stripe|komoju|amazon_pay|cod|komoju:[a-z_]{1,40})$", description: "決済手段。支払い方法の手数料を決めたショップ（0170、payments.komoju_methods がある）では KOMOJU は種類つき（komoju:konbini など）だけ" }, address }, ["cart", "address"])),
-          responses: { 200: ok(quoted), 400: err("invalid_address（fields に不備の項目）・invalid_cart・invalid_request"), 401: err("invalid_member_token"), 409: err("empty_cart・stock・payment_unavailable・minimum_amount・cod_unavailable（reason: fee・max_total・members_only）・payment_method（KOMOJU の種類が要る・使えない、0170）"), ...common },
+          responses: { 200: ok(quoted), 400: err("invalid_address（fields に不備の項目。郵便番号がお届けしない地域なら undeliverable に地域の名前）・invalid_cart・invalid_request"), 401: err("invalid_member_token"), 409: err("empty_cart・stock・payment_unavailable・minimum_amount・cod_unavailable（reason: fee・max_total・members_only）・payment_method（KOMOJU の種類が要る・使えない、0170）"), ...common },
         },
       },
       "/shops/{shop}/checkout": {
