@@ -81,9 +81,11 @@ function remoteAreas(raw: unknown): RemoteArea[] {
     const label = typeof o["label"] === "string" ? o["label"].trim().slice(0, 40) : "";
     const codes = parseRemoteCodes(o["codes"]).slice(0, left);
     const fee = o["surcharge_jpy"];
-    if (!label || codes.length === 0) continue;
+    // お届けしないは null をはっきり書いたときだけ（形の違う料金でお届けを止めない。その地域は読まない）
+    const ok = fee === null || (typeof fee === "number" && Number.isInteger(fee) && fee >= 0 && fee <= 1_000_000);
+    if (!label || codes.length === 0 || !ok) continue;
     left -= codes.length;
-    out.push({ label, codes, surcharge_jpy: typeof fee === "number" && Number.isInteger(fee) && fee >= 0 && fee <= 1_000_000 ? fee : null });
+    out.push({ label, codes, surcharge_jpy: fee as number | null });
   }
   return out;
 }

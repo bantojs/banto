@@ -1439,6 +1439,7 @@ export const ja = {
   "shipping.tax_rate": "消費税率（%、表示用）",
   "shipping.contact_email": "ショップの連絡先メールアドレス",
   "shipping.contact_email_hint": "注文確認メールの返信先と、購入者への案内に使います。",
+  "shipping.remote_partial": "配送と税を保存しました。離島などの地域で、名前か郵便番号の無い行・上限を超えた郵便番号は保存していません。内容をご確認ください。",
   "shipping.saved": "配送と税を保存しました。",
   "confirm.shipping_member_free": "会員特典で送料無料",
   "store.excluding_sale": "セール商品を除いて ",

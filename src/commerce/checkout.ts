@@ -12,7 +12,7 @@ import type { Cart, CartItem } from "../cart/cart";
 import { normalizeCart } from "../cart/cart";
 import { openJson, randomToken, sealJson } from "../util/signed";
 import { ipHash, subjectHash } from "../members/auth";
-import { PREFECTURES, describeShipping, freeShippingProgress, freeShippingTarget, isPrefecture, nonSaleSubtotal, parseShippingSettings, remoteAreaFor, shippingQuote, shopFreeTargets, taxRate, type FreeBases, type FreeTarget, type ShippingFreeReason } from "./shipping";
+import { PREFECTURES, describeShipping, freeShippingProgress, freeShippingTarget, isPrefecture, nonSaleSubtotal, parseShippingSettings, postalDigits, remoteAreaFor, shippingQuote, shopFreeTargets, taxRate, type FreeBases, type FreeTarget, type ShippingFreeReason } from "./shipping";
 import type { AddressFormValues, CartLine } from "../themes/types";
 import { PrivilegedRpcError, type PrivilegedDb, type ReserveLimits } from "../db/privileged";
 import { migrated, type MigrationStateDeps } from "../db/migration-state";
@@ -463,6 +463,8 @@ async function shippingFor(ctx: QuoteContext, subtotal: FreeBases, address: { st
   const settings = ctx.shop.settings ?? {};
   const cfg = parseShippingSettings(settings["shipping"]);
   // 離島（郵便番号）: お届けしないまとまりなら進めない。足す額は送料無料でもかかる
+  // 地域を決めているショップでは 7 桁でない郵便番号を受けない（打ち間違いで追加料金・お届けしないを外れないように）
+  if (cfg.remote_areas.length > 0 && postalDigits(address.postal_code).length !== 7) return { badPostal: true };
   const area = remoteAreaFor(cfg, address.postal_code);
   if (area && area.surcharge_jpy === null) return { undeliverable: area.label };
   const extra = area?.surcharge_jpy ?? 0;
@@ -475,7 +477,7 @@ async function shippingFor(ctx: QuoteContext, subtotal: FreeBases, address: { st
 }
 
 /** 送料: fee は離島の追加料金を含む、base は送料無料のクーポンで外せる分（追加料金を除く） */
-type ShipResult = { fee: number; base: number; free_reason: ShippingFreeReason; remote: { label: string; surcharge_jpy: number } | null } | { undeliverable: string };
+type ShipResult = { fee: number; base: number; free_reason: ShippingFreeReason; remote: { label: string; surcharge_jpy: number } | null } | { undeliverable: string } | { badPostal: true };
 
 /**
  * KOMOJU の種類と手数料（0170）。手数料の決まりの無いショップは種類を見ない（今までどおり）。
@@ -510,6 +512,7 @@ export async function createQuote(ctx: QuoteContext, cart: Cart, provider: Provi
   const settings = ctx.shop.settings ?? {};
   // 送料無料のラインは値引き前の小計で判定する（WooCommerce の既定と同じ）。会員の条件ごとの金額（0171）も
   const ship = await shippingFor(ctx, freeBasesOf(priced), address);
+  if ("badPostal" in ship) return { ok: false, error: "invalid_address", invalid: ["postal_code"] };
   if ("undeliverable" in ship) return { ok: false, error: "invalid_address", invalid: ["postal_code"], undeliverable: ship.undeliverable };
   const shipping = ship.fee;
   const discount = await discountCart(ctx, priced, normalized.coupons, ship.base, address.customer_email, provider, method);
@@ -674,7 +677,7 @@ export async function recheckQuote(
   }
   const settings = ctx.shop.settings ?? {};
   const ship = await shippingFor(ctx, freeBasesOf(priced), quote.address);
-  if ("undeliverable" in ship) return { ok: false, error: "changed", fresh: await again(priced.cart) };
+  if ("undeliverable" in ship || "badPostal" in ship) return { ok: false, error: "changed", fresh: await again(priced.cart) };
   const shipping = ship.fee;
   const samePrices = priced.lines.every((l) => quote.prices[l.sku.id] === l.sku.price_jpy);
   // クーポンも判定し直す（期間が終わった・上限に達した・条件を満たさなくなったら、確認画面を出し直す）

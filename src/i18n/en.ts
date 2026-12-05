@@ -1432,6 +1432,7 @@ export const en: Record<MessageKey, string> = {
   "shipping.tax_rate": "Consumption tax rate (%, for display)",
   "shipping.contact_email": "Shop contact email address",
   "shipping.contact_email_hint": "Used as the reply-to for order emails and in messages to customers.",
+  "shipping.remote_partial": "Shipping and tax settings saved. Some remote-area rows without a name or postal codes, or postal codes over the limit, were not saved. Please check them.",
   "shipping.saved": "Shipping and tax settings saved.",
   "confirm.shipping_member_free": "Free shipping (member benefit)",
   "store.excluding_sale": "excluding sale items, ",

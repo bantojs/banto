@@ -22,17 +22,21 @@ describe("離島の郵便番号（shipping.ts）", () => {
     expect(parseRemoteCodes(["9071", 12, "907"])).toEqual(["9071", "907"]);
   });
 
-  it("読み方: 名前と郵便番号のある地域だけ、5 つまで・合わせて 3,000 件まで。料金の無い・形の違う料金はお届けしない", () => {
+  it("読み方: 名前と郵便番号のある地域だけ、5 つまで・合わせて 3,000 件まで。お届けしないは null をはっきり書いたときだけ（形の違う料金の地域は読まない）", () => {
     const cfg = parseShippingSettings({
       remote_areas: [
         { label: "", codes: ["9071"], surcharge_jpy: 100 },
         { label: "A", codes: [], surcharge_jpy: 100 },
         { label: "B", codes: ["9071"], surcharge_jpy: "x" },
+        { label: "B2", codes: ["9071"], surcharge_jpy: 1.5 },
+        { label: "B3", codes: ["9071"] },
+        { label: "D", codes: ["9071"], surcharge_jpy: null },
         ...Array.from({ length: 6 }, (_, i) => ({ label: `C${i}`, codes: ["123"], surcharge_jpy: 10 })),
       ],
     });
     expect(cfg.remote_areas.length).toBe(REMOTE_AREAS_MAX); // 読めない行は数えない
-    expect(cfg.remote_areas[0]).toEqual({ label: "B", codes: ["9071"], surcharge_jpy: null });
+    expect(cfg.remote_areas[0]).toEqual({ label: "D", codes: ["9071"], surcharge_jpy: null });
+    expect(cfg.remote_areas.map((a) => a.label)).not.toContain("B");
     const many = parseShippingSettings({ remote_areas: [{ label: "多い", codes: Array.from({ length: REMOTE_CODES_MAX + 10 }, (_, i) => String(1000000 + i)), surcharge_jpy: 1 }] });
     expect(many.remote_areas.reduce((n, a) => n + a.codes.length, 0)).toBeLessThanOrEqual(REMOTE_CODES_MAX);
     expect(parseShippingSettings({}).remote_areas).toEqual([]);
@@ -113,6 +117,21 @@ describe("離島の送料（お店の画面）", () => {
     expect(sb.tables.reservations.length).toBe(0);
   });
 
+  it("地域を決めているショップでは 7 桁でない郵便番号を受けない（決めていなければ今までどおり）", async () => {
+    const { app, teeM } = setup();
+    const b = new Browser(app, BASE);
+    await b.post("/my-shop/cart/add", { sku_id: teeM.id, qty: "1" });
+    for (const postal_code of ["907-00011", "907", "9070001-1"]) {
+      const res = await b.post("/my-shop/checkout/stripe", { ...OKINAWA, postal_code });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("入力内容を確認してください");
+    }
+    const plain = setup({ remote_areas: [] });
+    const p = new Browser(plain.app, BASE);
+    await p.post("/my-shop/cart/add", { sku_id: plain.teeM.id, qty: "1" });
+    expect((await p.post("/my-shop/checkout/stripe", { ...ADDRESS, postal_code: "100" })).status).toBe(200);
+  });
+
   it("確認のあとでお届けしない地域にしたら、確定の前の引き直しで配送先の画面に戻す", async () => {
     const { app, teeM, sb, shop } = setup();
     const b = new Browser(app, BASE);
@@ -152,6 +171,9 @@ describe("離島の送料（ヘッドレス）", () => {
     expect(q.confirmation).toMatchObject({ shipping_jpy: 2300, shipping_remote: { label: "離島", surcharge_jpy: 1500 } });
     const plain = (await (await post(app, "/api/shops/my-shop/checkout/quote", { cart: cart.cart, provider: "stripe", address: ADDRESS })).json()) as { confirmation: Record<string, unknown> };
     expect(plain.confirmation["shipping_remote"]).toBeNull();
+    const bad = await post(app, "/api/shops/my-shop/checkout/quote", { cart: cart.cart, provider: "stripe", address: { ...OKINAWA, postal_code: "907-00011" } });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: "invalid_address", fields: ["postal_code"] });
     const ng = await post(app, "/api/shops/my-shop/checkout/quote", { cart: cart.cart, provider: "stripe", address: OGASAWARA });
     expect(ng.status).toBe(400);
     expect(await ng.json()).toEqual({ error: "invalid_address", fields: ["postal_code"], undeliverable: "小笠原" });
@@ -176,6 +198,10 @@ describe("離島の送料（管理画面）", () => {
     const page = await (await b.get(`/admin/shops/${shop.id}/settings/shipping`)).text();
     expect(page).toContain("1000301");
     expect(page).toContain("この地域にはお届けしない");
+    // 名前の無い行・郵便番号の無い行は保存せず知らせる
+    const partial = await b.post(`/admin/shops/${shop.id}/shipping`, { mode: "flat", flat_fee_jpy: "800", free_over_jpy: "", tax_rate: "10", remote_label_0: "離島", remote_fee_0: "1200", remote_codes_0: "9071", remote_codes_1: "10021" });
+    expect(partial.headers.get("location")).toContain("flash=shipping_remote_partial");
+    expect(await (await b.get(partial.headers.get("location")!)).text()).toContain("保存していません");
     // 欄を空にすると消える
     await b.post(`/admin/shops/${shop.id}/shipping`, { mode: "flat", flat_fee_jpy: "800", free_over_jpy: "", tax_rate: "10" });
     expect((sb.tables.shops.find((x) => x["id"] === shop.id)!["settings"] as Record<string, Record<string, unknown>>)["shipping"]!["remote_areas"]).toBeUndefined();

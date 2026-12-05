@@ -66,6 +66,7 @@ function flash(code: string | undefined, detail?: string): { kind: "ok" | "error
     generic: "error.generic",
     not_saved: "settings.not_saved",
     shipping_saved: "shipping.saved",
+    shipping_remote_partial: "shipping.remote_partial",
     theme_saved: "theme.saved",
     terms_saved: "terms.saved",
     headless_saved: "headless.saved",
@@ -99,7 +100,7 @@ function flash(code: string | undefined, detail?: string): { kind: "ok" | "error
   };
   const key = map[code];
   if (!key) return null;
-  const ok = ["saved", "domain_saved", "shipping_saved", "theme_saved", "terms_saved", "headless_saved", "legal_links_saved", "legal_links_checked", "storefront_saved", "fields_saved", "customer_fields_saved", "stripe_connected", "stripe_disconnected", "restored"].includes(code);
+  const ok = ["saved", "domain_saved", "shipping_saved", "shipping_remote_partial", "theme_saved", "terms_saved", "headless_saved", "legal_links_saved", "legal_links_checked", "storefront_saved", "fields_saved", "customer_fields_saved", "stripe_connected", "stripe_disconnected", "restored"].includes(code);
   return { kind: ok ? "ok" : "error", text: detail ? `${t(key)} ${detail.slice(0, 500)}` : t(key) };
 }
 
@@ -1224,6 +1225,9 @@ shops.post("/:shopId/shipping", requireOwner, async (c: AdminContext) => {
       surcharge_jpy: f[`remote_none_${i}`] === "on" ? null : (int(f[`remote_fee_${i}`]) ?? 0),
     })),
   }).remote_areas;
+  // 書いたのに残らなかった行・郵便番号（名前が無い・郵便番号の形が違う・数の上限）があれば知らせる
+  const typed = Array.from({ length: REMOTE_AREAS_MAX }, (_, i) => ({ label: (f[`remote_label_${i}`] ?? "").trim(), codes: parseRemoteCodes(f[`remote_codes_${i}`] ?? "").length, raw: (f[`remote_codes_${i}`] ?? "").trim() })).filter((r) => r.label || r.raw);
+  const partial = typed.length !== remote.length || typed.reduce((n, r) => n + r.codes, 0) !== remote.reduce((n, a) => n + a.codes.length, 0);
   const shipping = {
     mode: f.mode === "by_prefecture" ? "by_prefecture" : "flat",
     flat_fee_jpy: int(f.flat_fee_jpy) ?? 0,
@@ -1248,7 +1252,7 @@ shops.post("/:shopId/shipping", requireOwner, async (c: AdminContext) => {
     if (e instanceof DbError) return c.redirect(`${settingsPath(shopId, "shipping")}?flash=${failCode(e)}`);
     throw e;
   }
-  return c.redirect(`${settingsPath(shopId, "shipping")}?flash=shipping_saved`);
+  return c.redirect(`${settingsPath(shopId, "shipping")}?flash=${partial ? "shipping_remote_partial" : "shipping_saved"}`);
 });
 
 /** 会員機能・パスワード・案内メールの同意の欄（鍵は owner / admin の項目、0129） */
