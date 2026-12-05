@@ -1210,6 +1210,13 @@ export const defaultTheme: Theme = {
             {m.excludeSale && m.freeOver > 1 ? t("store.member_free_excluding_sale") : ""}
           </p>
         ))}
+        {(shipping.remote ?? []).length > 0 ? (
+          <ul>
+            {(shipping.remote ?? []).map((a) => (
+              <li>{a.surcharge === null ? tf("store.remote_none", { label: a.label }) : tf("store.remote_fee", { label: a.label, amount: yen(a.surcharge) })}</li>
+            ))}
+          </ul>
+        ) : null}
         {shipping.table ? (
           <table>
             <tbody>

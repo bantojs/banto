@@ -49,6 +49,7 @@ export function ConfirmationBlock({ shopPath, confirmation: cf, quote, error }: 
             <td colspan={3}>
               {t("confirm.shipping")}
               {cf.shipping_free_reason === "audience" ? `（${t("confirm.shipping_member_free")}）` : ""}
+              {cf.shipping_remote ? `（${tf("confirm.shipping_remote", { label: cf.shipping_remote.label, amount: yen(cf.shipping_remote.surcharge_jpy) })}）` : ""}
             </td>
             <td>{yen(cf.shipping_jpy)}</td>
           </tr>

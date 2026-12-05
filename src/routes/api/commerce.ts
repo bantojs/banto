@@ -126,6 +126,8 @@ async function cartView(c: Ctx, s: Scope, cart: Cart) {
       by_prefecture: shipping.table,
       // 会員の条件ごとの送料無料（0171）。運営者が名前を付けた決まりだけ。当てはまるかは quote の confirmation.shipping_free_reason
       member_free: shipping.memberFree.map((m) => ({ label: m.label, free_over_jpy: m.freeOver, exclude_sale: m.excludeSale })),
+      // 離島などの地域（2026-12-05）: 名前と追加料金（null = お届けできない）。どの郵便番号かは quote で決まる（400 invalid_address の undeliverable）
+      remote_areas: shipping.remote.map((a) => ({ label: a.label, surcharge_jpy: a.surcharge })),
     },
     payments: setup.options,
     /** 配送日時の選択肢（同梱モジュール delivery_time が OFF なら null）。チェックアウトの配送先の delivery_date / delivery_slot に value を渡す */
@@ -203,7 +205,8 @@ commerceApi.post("/shops/:shop/checkout/quote", async (c: Ctx) => {
   const address = body.address && typeof body.address === "object" ? (body.address as Record<string, unknown>) : {};
   const r = await createQuote(quoteContext(s, setup), cart, provider, address, choice.method);
   if (!r.ok) {
-    if (r.error === "invalid_address") return c.json({ error: "invalid_address", fields: r.invalid }, 400);
+    // undeliverable: 郵便番号がお届けしない地域（離島など、運営者の設定の名前。2026-12-05）
+    if (r.error === "invalid_address") return c.json({ error: "invalid_address", fields: r.invalid, ...(r.undeliverable ? { undeliverable: r.undeliverable } : {}) }, 400);
     // minimum_amount: 値引き後の支払い額が決済の最低額（50 円）未満
     // cod_unavailable: 代金引換を選べない（reason: fee = 手数料の段に当たらない / max_total = 上限を超える / members_only = 会員だけ。0157）
     if (r.error === "cod_unavailable") return c.json({ error: r.error, reason: r.cod ?? "module" }, 409);
@@ -229,6 +232,8 @@ commerceApi.post("/shops/:shop/checkout", async (c: Ctx) => {
   if (!check.ok) {
     if (check.error === "changed" && check.fresh.ok) return c.json({ error: "changed", quote: check.fresh.token, expires_at: new Date(check.fresh.quote.expiresAt * 1000).toISOString(), confirmation: check.fresh.confirmation }, 409);
     if (check.error === "changed" && !check.fresh.ok && check.fresh.error === "payment_method") return c.json({ error: "payment_method", payments: setup.options }, 409);
+    // 確認のあとで運営者がお届けしない地域にした（2026-12-05）: quote と同じ 400
+    if (check.error === "changed" && !check.fresh.ok && check.fresh.error === "invalid_address") return c.json({ error: "invalid_address", fields: check.fresh.invalid, ...(check.fresh.undeliverable ? { undeliverable: check.fresh.undeliverable } : {}) }, 400);
     return c.json({ error: check.error === "store_only" ? "store_only" : "stock" }, 409);
   }
   const deps = placeOrderDeps(c, setup);

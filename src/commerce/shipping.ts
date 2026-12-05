@@ -5,6 +5,8 @@
  * - 計算はこの関数だけで行い、確定時の金額を予約と注文に残す（後から設定を変えても過去の注文は変わらない）
  * - 会員の条件ごとの送料無料の金額（0171、free_over_by_audience）: 当てはまる会員だけ、より低い金額で無料。
  *   会員が条件に合うかは DB（member_free_shipping_over、最新の独自項目と banto_audience_ok）が決め、ここは金額を受け取るだけ
+ * - 離島（remote_areas、メンテナの決定 2026-12-05、docs/shipping.md）: 運営者が配送会社の一覧から貼った郵便番号（7 桁か先頭 3〜6 桁）で、
+ *   送料に足す額かお届けしないかを決める。送料無料（ショップ全体・会員の条件・送料無料のクーポン）でも足す額はかかる
  */
 import { audienceOk, type AudienceContext } from "../members/audience";
 
@@ -42,6 +44,60 @@ export interface ShippingSettings {
   member_free: { label: string; free_over_jpy: number; exclude_sale: boolean }[];
   /** 会員の条件ごとの決まりがあるか（あれば会員の判定を DB に聞く。公開の形では member_free: true） */
   has_member_free: boolean;
+  /** 離島の郵便番号のまとまり（先頭から、いちばん長く合う番号のもの） */
+  remote_areas: RemoteArea[];
+}
+
+/** 離島のまとまり: 名前（お客様に見せる）・郵便番号（7 桁か先頭 3〜6 桁）・足す額（null = お届けしない） */
+export interface RemoteArea {
+  label: string;
+  codes: string[];
+  surcharge_jpy: number | null;
+}
+
+export const REMOTE_AREAS_MAX = 5;
+/** 郵便番号の数の上限（まとまり全部で。公開のショップ行に載るため） */
+export const REMOTE_CODES_MAX = 3000;
+
+/** 郵便番号を数字だけに（全角・ハイフン・〒を外す） */
+export function postalDigits(v: string): string {
+  return v.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/\D/g, "");
+}
+
+/** 貼られた郵便番号の並び（改行・カンマ・空白で区切る）を読む。3〜7 桁でないものは捨てる */
+export function parseRemoteCodes(v: unknown): string[] {
+  const list = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? v.split(/[\s,、，]+/) : [];
+  return [...new Set(list.map((x) => postalDigits(x.trim())).filter((x) => x.length >= 3 && x.length <= 7))];
+}
+
+function remoteAreas(raw: unknown): RemoteArea[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RemoteArea[] = [];
+  let left = REMOTE_CODES_MAX;
+  for (const v of raw.slice(0, 50)) {
+    if (out.length >= REMOTE_AREAS_MAX) break;
+    if (!v || typeof v !== "object") continue;
+    const o = v as Record<string, unknown>;
+    const label = typeof o["label"] === "string" ? o["label"].trim().slice(0, 40) : "";
+    const codes = parseRemoteCodes(o["codes"]).slice(0, left);
+    const fee = o["surcharge_jpy"];
+    // お届けしないは null をはっきり書いたときだけ（形の違う料金でお届けを止めない。その地域は読まない）
+    const ok = fee === null || (typeof fee === "number" && Number.isInteger(fee) && fee >= 0 && fee <= 1_000_000);
+    if (!label || codes.length === 0 || !ok) continue;
+    left -= codes.length;
+    out.push({ label, codes, surcharge_jpy: fee as number | null });
+  }
+  return out;
+}
+
+/** 郵便番号が当たる離島のまとまり（いちばん長く合う番号。同じ長さなら先のまとまり）。当たらなければ null */
+export function remoteAreaFor(settings: ShippingSettings, postal: string | null | undefined): RemoteArea | null {
+  const d = postalDigits(postal ?? "");
+  if (d.length !== 7) return null;
+  let hit: RemoteArea | null = null;
+  let len = 0;
+  for (const a of settings.remote_areas) for (const c of a.codes) if (c.length > len && d.startsWith(c)) (hit = a), (len = c.length);
+  return hit;
 }
 
 export interface AudienceFreeRule {
@@ -93,7 +149,7 @@ export const basesOf = (v: number | FreeBases): FreeBases => (typeof v === "numb
 /** 送料が 0 円になった理由: threshold = ショップ全体の金額・audience = 会員の条件の金額（会員特典）。送料がかかるか、もともと 0 円なら null */
 export type ShippingFreeReason = "threshold" | "audience" | null;
 
-export const DEFAULT_SHIPPING: ShippingSettings = { mode: "flat", flat_fee_jpy: 0, by_prefecture: {}, free_over_jpy: null, free_over_excludes_sale: false, free_over_by_audience: [], member_free: [], has_member_free: false };
+export const DEFAULT_SHIPPING: ShippingSettings = { mode: "flat", flat_fee_jpy: 0, by_prefecture: {}, free_over_jpy: null, free_over_excludes_sale: false, free_over_by_audience: [], member_free: [], has_member_free: false, remote_areas: [] };
 
 export function isPrefecture(s: string): s is Prefecture {
   return (PREFECTURES as readonly string[]).includes(s);
@@ -121,6 +177,7 @@ export function parseShippingSettings(raw: unknown): ShippingSettings {
     free_over_by_audience: rules,
     member_free: rules.length > 0 ? rules.filter((x) => x.label !== null).map((x) => ({ label: x.label!, free_over_jpy: x.free_over_jpy, exclude_sale: x.exclude_sale })) : publicMemberFree(r["free_over_by_audience"]),
     has_member_free: rules.length > 0 || r["member_free"] === true,
+    remote_areas: remoteAreas(r["remote_areas"]),
   };
 }
 
@@ -248,6 +305,8 @@ export function describeShipping(settings: ShippingSettings): {
   memberFree: { label: string; freeOver: number; excludeSale: boolean }[];
   /** 0183: ショップ全体の送料無料の金額にセール商品を含まない */
   freeOverExcludesSale: boolean;
+  /** 離島: 名前と足す額（null = お届けしない） */
+  remote: { label: string; surcharge: number | null }[];
 } {
   const table = settings.mode === "by_prefecture" ? PREFECTURES.map((p) => ({ prefecture: p, fee: settings.by_prefecture[p] ?? settings.flat_fee_jpy })) : null;
   const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
@@ -258,7 +317,7 @@ export function describeShipping(settings: ShippingSettings): {
         ? "送料無料"
         : `送料は全国一律 ${yen(settings.flat_fee_jpy)}（税込）`;
   const memberFree = settings.member_free.map((r) => ({ label: r.label, freeOver: r.free_over_jpy, excludeSale: r.exclude_sale }));
-  return { summary, freeOver: settings.free_over_jpy, table, memberFree, freeOverExcludesSale: settings.free_over_excludes_sale };
+  return { summary, freeOver: settings.free_over_jpy, table, memberFree, freeOverExcludesSale: settings.free_over_excludes_sale, remote: settings.remote_areas.map((a) => ({ label: a.label, surcharge: a.surcharge_jpy })) };
 }
 
 /** 税率（表示用）。既定 10% */
