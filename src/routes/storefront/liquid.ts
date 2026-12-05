@@ -666,6 +666,8 @@ export async function renderCheckoutConfirm(c: Ctx, s: LiquidScope, choice: Liqu
       shipping_price: money(cf.shipping_jpy),
       // 送料が 0 円になった理由（0171）: "audience" は会員の条件の送料無料（会員特典）、"threshold" は ○円以上で送料無料
       shipping_free_reason: cf.shipping_free_reason ?? null,
+      // 離島などの追加料金（2026-12-05）: shipping_price に含まれる。{ label, price } か null
+      shipping_remote: cf.shipping_remote ? { label: cf.shipping_remote.label, price: money(cf.shipping_remote.surcharge_jpy) } : null,
       total_discount: money(cf.discount_jpy),
       fee_price: money(cf.fee_jpy),
       fee_label: cf.fee_label ?? null,

@@ -22,7 +22,7 @@ import { can, shopAccess, type ShopAccess, type ShopPerm } from "./access";
 import { bundledPluginUrl } from "../../plugins";
 import { bundledPluginIdFromUrl } from "../../plugins/types";
 import { fetchManifest } from "../../hooks/manifest";
-import { AUDIENCE_FREE_RULES_MAX, AUDIENCE_FREE_SHIPPING_MIGRATION, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION, PREFECTURES, parseShippingSettings, taxRate, type AudienceFreeRule } from "../../commerce/shipping";
+import { AUDIENCE_FREE_RULES_MAX, AUDIENCE_FREE_SHIPPING_MIGRATION, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION, PREFECTURES, REMOTE_AREAS_MAX, REMOTE_CODES_MAX, parseRemoteCodes, parseShippingSettings, taxRate, type AudienceFreeRule, type RemoteArea } from "../../commerce/shipping";
 import { AUDIENCES_MODULE, audienceDisplayOnly } from "../../members/audience";
 import { checkoutTerms, missingTerms, parseOrigins, parseRelayIps, relayIps, returnOrigins, shopLimit } from "../../commerce/checkout";
 import { FIELD_TYPES, fieldRowsFromForm, fieldVisibility, optionsHaveSeparator, optionsText, productFields, type FieldType, type FieldVisibility, type ProductField } from "../../products/fields";
@@ -441,6 +441,33 @@ export function audienceFreeRulesFromForm(f: Record<string, string | undefined>,
 }
 
 /** 配送と税。お届け日時の指定（同梱モジュール）はここから */
+/** 離島などの追加料金・お届けしない地域（郵便番号、メンテナの決定 2026-12-05、docs/shipping.md）。一覧は運営者が配送会社の表から貼る */
+function RemoteAreasFields(props: { areas: RemoteArea[] }) {
+  const rows = Array.from({ length: REMOTE_AREAS_MAX }, (_, i) => props.areas[i] ?? null);
+  return (
+    <details open={props.areas.length > 0}>
+      <summary>{t("shipping.remote_title")}</summary>
+      <p class="muted">{t("shipping.remote_hint")}</p>
+      {rows.map((a, i) => (
+        <fieldset>
+          <label for={`remote_label_${i}`}>{t("shipping.remote_label")}</label>
+          <input id={`remote_label_${i}`} name={`remote_label_${i}`} maxlength={40} value={a?.label ?? ""} placeholder={i === 0 ? t("shipping.remote_label_example") : ""} />
+          <label for={`remote_fee_${i}`}>{t("shipping.remote_fee")}</label>
+          <input id={`remote_fee_${i}`} type="number" name={`remote_fee_${i}`} min={0} value={a && a.surcharge_jpy !== null ? String(a.surcharge_jpy) : ""} style="width:8rem" />
+          <label>
+            <input type="checkbox" name={`remote_none_${i}`} value="on" checked={a !== null && a.surcharge_jpy === null} /> {t("shipping.remote_none")}
+          </label>
+          <label for={`remote_codes_${i}`}>{t("shipping.remote_codes")}</label>
+          <textarea id={`remote_codes_${i}`} name={`remote_codes_${i}`} rows={3}>
+            {(a?.codes ?? []).join("\n")}
+          </textarea>
+        </fieldset>
+      ))}
+      <p class="muted">{tf("shipping.remote_limits", { areas: String(REMOTE_AREAS_MAX), codes: String(REMOTE_CODES_MAX) })}</p>
+    </details>
+  );
+}
+
 function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined; audiences?: AudienceChoice[] | null; saleFlags?: boolean }) {
   const { shop } = props;
   const shippingCfg = parseShippingSettings((shop.settings ?? {})["shipping"]);
@@ -482,6 +509,7 @@ function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined;
             </tbody>
           </table>
         </details>
+        <RemoteAreasFields areas={shippingCfg.remote_areas} />
         <AudienceFreeShipping rules={shippingCfg.free_over_by_audience} audiences={props.audiences ?? null} moduleOn={moduleEnabled(shop.settings, AUDIENCES_MODULE)} canReadAudiences={can(props.access, "admin") || (["marketing", "catalog", "content", "customers"] as const).some((p) => can(props.access, p))} saleFlags={props.saleFlags ?? false} />
         <h2>{t("shipping.tax_title")}</h2>
         <label for="tax_rate">{t("shipping.tax_rate")}</label>
@@ -1188,6 +1216,14 @@ shops.post("/:shopId/shipping", requireOwner, async (c: AdminContext) => {
   const saleFlags = await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION);
   const rules = audienceFreeRulesFromForm(f, await audienceChoices(c, shop), current, saleFlags);
   const excludesSale = saleFlags ? f.free_over_excludes_sale === "on" : currentCfg.free_over_excludes_sale;
+  // 離島などの地域（2026-12-05）: 名前と郵便番号のある行だけ。「お届けしない」は null（お届けできない）、料金が空は 0。形は parseShippingSettings でもう一度そろえる
+  const remote = parseShippingSettings({
+    remote_areas: Array.from({ length: REMOTE_AREAS_MAX }, (_, i) => ({
+      label: f[`remote_label_${i}`] ?? "",
+      codes: parseRemoteCodes(f[`remote_codes_${i}`] ?? ""),
+      surcharge_jpy: f[`remote_none_${i}`] === "on" ? null : (int(f[`remote_fee_${i}`]) ?? 0),
+    })),
+  }).remote_areas;
   const shipping = {
     mode: f.mode === "by_prefecture" ? "by_prefecture" : "flat",
     flat_fee_jpy: int(f.flat_fee_jpy) ?? 0,
@@ -1195,6 +1231,7 @@ shops.post("/:shopId/shipping", requireOwner, async (c: AdminContext) => {
     ...(excludesSale ? { free_over_excludes_sale: true } : {}),
     by_prefecture: by,
     ...(rules.length > 0 ? { free_over_by_audience: rules } : {}),
+    ...(remote.length > 0 ? { remote_areas: remote } : {}),
   };
   const rate = int(f.tax_rate);
   const reduced = int(f.tax_rate_reduced);
