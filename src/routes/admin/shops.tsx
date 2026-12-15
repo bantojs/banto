@@ -22,16 +22,12 @@ import { can, shopAccess, type ShopAccess, type ShopPerm } from "./access";
 import { bundledPluginUrl } from "../../plugins";
 import { bundledPluginIdFromUrl } from "../../plugins/types";
 import { fetchManifest } from "../../hooks/manifest";
-import { AUDIENCE_FREE_RULES_MAX, AUDIENCE_FREE_SHIPPING_MIGRATION, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION, PREFECTURES, REMOTE_AREAS_MAX, REMOTE_CODES_MAX, parseRemoteCodes, parseShippingSettings, taxRate, type AudienceFreeRule, type RemoteArea } from "../../commerce/shipping";
+import { AUDIENCE_FREE_RULES_MAX, PREFECTURES, REMOTE_AREAS_MAX, REMOTE_CODES_MAX, parseRemoteCodes, parseShippingSettings, taxRate, type AudienceFreeRule, type RemoteArea } from "../../commerce/shipping";
 import { AUDIENCES_MODULE, audienceDisplayOnly } from "../../members/audience";
 import { checkoutTerms, missingTerms, parseOrigins, parseRelayIps, relayIps, returnOrigins, shopLimit } from "../../commerce/checkout";
 import { FIELD_TYPES, fieldRowsFromForm, fieldVisibility, optionsHaveSeparator, optionsText, productFields, type FieldType, type FieldVisibility, type ProductField } from "../../products/fields";
 import { customerFields } from "../../customers/fields";
-import { COD_MIGRATION, enabledModules, moduleEnabled } from "../../modules/registry";
-import { PAYMENT_FEES_MIGRATION } from "../../commerce/payment-fees";
-import { CHECKOUT_MEMBERS_ONLY_MIGRATION } from "../../commerce/checkout";
-import { migrated } from "../../db/migration-state";
-import { ATTR_FILTER_MIGRATION } from "../../storefront/list-filter";
+import { enabledModules, moduleEnabled } from "../../modules/registry";
 import { normalizeDomain, shopHome } from "../../storefront/urls";
 import { TAX_ROUNDINGS, shopTaxRates, taxRoundingOf } from "../../commerce/tax";
 import { AutocheckHint, AutocheckScript, autocheckAttrs } from "./autocheck";
@@ -340,9 +336,9 @@ interface AudienceChoice {
 }
 
 /**
- * 会員の条件ごとの送料無料の欄（0171）。ready = 0171 を当てた・audiences = 選べる条件（読めなければ null = 欄を出さず、今の決まりを保つ）
+ * 会員の条件ごとの送料無料の欄（0171）。audiences = 選べる条件（読めなければ null = 欄を出さず、今の決まりを保つ）
  */
-function AudienceFreeShipping(props: { rules: AudienceFreeRule[]; audiences: AudienceChoice[] | null; moduleOn: boolean; canReadAudiences: boolean; saleFlags?: boolean }) {
+function AudienceFreeShipping(props: { rules: AudienceFreeRule[]; audiences: AudienceChoice[] | null; moduleOn: boolean; canReadAudiences: boolean }) {
   const { rules, audiences, moduleOn, canReadAudiences } = props;
   if (audiences === null) return null;
   // 会員の条件を読む項目（marketing・catalog・content・customers）が無い人には一覧が空で返る。決まりは保存しても今のまま残す
@@ -369,7 +365,7 @@ function AudienceFreeShipping(props: { rules: AudienceFreeRule[]; audiences: Aud
               <th>{t("shipping.audience_choose")}</th>
               <th>{t("shipping.audience_amount")}</th>
               <th>{t("shipping.audience_label")}</th>
-              {props.saleFlags ? <th>{t("shipping.exclude_sale_short")}</th> : null}
+              <th>{t("shipping.exclude_sale_short")}</th>
               <th></th>
             </tr>
           </thead>
@@ -392,13 +388,11 @@ function AudienceFreeShipping(props: { rules: AudienceFreeRule[]; audiences: Aud
                 <td>
                   <input type="text" name={`aud_label_${i}`} maxlength={40} value={r?.label ?? ""} style="width:12rem" aria-label={t("shipping.audience_label")} />
                 </td>
-                {props.saleFlags ? (
-                  <td>
-                    <label>
-                      <input type="checkbox" name={`aud_excl_${i}`} value="on" checked={r?.exclude_sale === true} /> {t("shipping.exclude_sale_short")}
-                    </label>
-                  </td>
-                ) : null}
+                <td>
+                  <label>
+                    <input type="checkbox" name={`aud_excl_${i}`} value="on" checked={r?.exclude_sale === true} /> {t("shipping.exclude_sale_short")}
+                  </label>
+                </td>
                 <td>
                   {r ? (
                     <label>
@@ -415,15 +409,14 @@ function AudienceFreeShipping(props: { rules: AudienceFreeRule[]; audiences: Aud
   );
 }
 
-/** 会員の条件の一覧（0171 の欄の選択肢）。読めない・0171 の前は null */
-async function audienceChoices(c: AdminContext, shop: ShopRow): Promise<AudienceChoice[] | null> {
-  if (!(await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, AUDIENCE_FREE_SHIPPING_MIGRATION))) return null;
+/** 会員の条件の一覧（0171 の欄の選択肢） */
+async function audienceChoices(c: AdminContext, shop: ShopRow): Promise<AudienceChoice[]> {
   const rows = await owner(c).db.from<{ id: string; name: string; condition: unknown }>("audiences").select("id,name,condition", { eq: { shop_id: shop.id }, order: "name.asc", limit: 200 });
   return rows.filter((r) => !audienceDisplayOnly(r.condition)).map((r) => ({ id: r.id.toLowerCase(), name: r.name }));
 }
 
 /** フォームの欄 → 決まり（選べる条件だけ・重ならない・10 件まで）。欄が無い（audiences = null）なら今の決まりのまま */
-export function audienceFreeRulesFromForm(f: Record<string, string | undefined>, audiences: AudienceChoice[] | null, current: AudienceFreeRule[], saleFlags = false): AudienceFreeRule[] {
+export function audienceFreeRulesFromForm(f: Record<string, string | undefined>, audiences: AudienceChoice[] | null, current: AudienceFreeRule[]): AudienceFreeRule[] {
   // 読めない（会員の条件を読む項目が無い）・まだ無いときは、今の決まりを保つ（黙って消さない）
   if (audiences === null || audiences.length === 0) return current;
   const ok = new Set(audiences.map((a) => a.id));
@@ -434,9 +427,8 @@ export function audienceFreeRulesFromForm(f: Record<string, string | undefined>,
     const over = Number.parseInt((f[`aud_over_${i}`] ?? "").trim(), 10);
     if (!Number.isInteger(over) || over < 0 || over > 1_000_000) continue;
     const label = (f[`aud_label_${i}`] ?? "").trim().slice(0, 40);
-    // セール商品を含まない（0183）: 欄を出したときだけ。出していなければ今の印のまま
-    const exclude = saleFlags ? f[`aud_excl_${i}`] === "on" : (current.find((r) => r.audience_id === id)?.exclude_sale ?? false);
-    out.push({ audience_id: id, free_over_jpy: over, label: label || null, exclude_sale: exclude });
+    // セール商品を含まない（0183）
+    out.push({ audience_id: id, free_over_jpy: over, label: label || null, exclude_sale: f[`aud_excl_${i}`] === "on" });
   }
   return out;
 }
@@ -469,7 +461,7 @@ function RemoteAreasFields(props: { areas: RemoteArea[] }) {
   );
 }
 
-function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined; audiences?: AudienceChoice[] | null; saleFlags?: boolean }) {
+function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined; audiences?: AudienceChoice[] | null }) {
   const { shop } = props;
   const shippingCfg = parseShippingSettings((shop.settings ?? {})["shipping"]);
   const delivery = moduleEnabled(shop.settings, "delivery_time");
@@ -488,12 +480,10 @@ function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined;
         <input id="flat_fee_jpy" type="number" name="flat_fee_jpy" min={0} value={String(shippingCfg.flat_fee_jpy)} style="width:8rem" />
         <label for="free_over_jpy">{t("shipping.free_over")}</label>
         <input id="free_over_jpy" type="number" name="free_over_jpy" min={0} value={shippingCfg.free_over_jpy === null ? "" : String(shippingCfg.free_over_jpy)} style="width:8rem" placeholder="なし" />
-        {props.saleFlags ? (
-          <label>
-            <input type="checkbox" name="free_over_excludes_sale" value="on" checked={shippingCfg.free_over_excludes_sale} /> {t("shipping.exclude_sale")}
-          </label>
-        ) : null}
-        {props.saleFlags ? <p class="muted">{t("shipping.exclude_sale_hint")}</p> : null}
+        <label>
+          <input type="checkbox" name="free_over_excludes_sale" value="on" checked={shippingCfg.free_over_excludes_sale} /> {t("shipping.exclude_sale")}
+        </label>
+        <p class="muted">{t("shipping.exclude_sale_hint")}</p>
         <details>
           <summary>{t("shipping.table")}</summary>
           <AutocheckHint label={t("shipping.by_prefecture")} />
@@ -511,7 +501,7 @@ function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined;
           </table>
         </details>
         <RemoteAreasFields areas={shippingCfg.remote_areas} />
-        <AudienceFreeShipping rules={shippingCfg.free_over_by_audience} audiences={props.audiences ?? null} moduleOn={moduleEnabled(shop.settings, AUDIENCES_MODULE)} canReadAudiences={can(props.access, "admin") || (["marketing", "catalog", "content", "customers"] as const).some((p) => can(props.access, p))} saleFlags={props.saleFlags ?? false} />
+        <AudienceFreeShipping rules={shippingCfg.free_over_by_audience} audiences={props.audiences ?? null} moduleOn={moduleEnabled(shop.settings, AUDIENCES_MODULE)} canReadAudiences={can(props.access, "admin") || (["marketing", "catalog", "content", "customers"] as const).some((p) => can(props.access, p))} />
         <h2>{t("shipping.tax_title")}</h2>
         <label for="tax_rate">{t("shipping.tax_rate")}</label>
         <input id="tax_rate" type="number" name="tax_rate" min={0} max={99} value={String(taxRate(shop.settings ?? {}))} style="width:6rem" />
@@ -545,7 +535,7 @@ function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined;
 }
 
 /** 決済: Stripe の状態と、ほかの決済（プラグイン）への案内。保存する欄は無い（Stripe Connect のつなぐ・外すだけ） */
-function PaymentsSection(props: { shop: ShopRow; publicBaseUrl: string; stripeConnectConfigured: boolean; stripeDirectEnabled: boolean; codReady: boolean; /** 0170: KOMOJU の支払い方法ごとの手数料 */ payFeesReady?: boolean }) {
+function PaymentsSection(props: { shop: ShopRow; publicBaseUrl: string; stripeConnectConfigured: boolean; stripeDirectEnabled: boolean }) {
   const { shop } = props;
   return (
     <>
@@ -589,34 +579,30 @@ function PaymentsSection(props: { shop: ShopRow; publicBaseUrl: string; stripeCo
         <p class="muted">
           {t("settings.payments_others_hint")} <a href={`/admin/shops/${shop.id}/plugins`}>{t("plugins.title")}</a>
         </p>
-        {props.payFeesReady ? (
-          <p>
-            <a href={`/admin/shops/${shop.id}/payment-fees`}>{t("payfees.link")}</a>
-          </p>
-        ) : null}
+        {/* KOMOJU の支払い方法ごとの手数料（0170） */}
+        <p>
+          <a href={`/admin/shops/${shop.id}/payment-fees`}>{t("payfees.link")}</a>
+        </p>
       </section>
-      {/* 0157 を当てる前は出さない（モジュールの画面も出ない） */}
-      {props.codReady ? (
-        <section class="card" id="cod">
-          <h2>{t("mod.cod.name")}</h2>
-          <p class="muted">{t("mod.cod.description")}</p>
-          {moduleEnabled(shop.settings, "cod") ? (
-            <p>
-              <a href={`/admin/shops/${shop.id}/modules/cod`}>{t("settings.open_settings")}</a>
-            </p>
-          ) : (
-            <p class="muted">
-              {t("settings.module_off")} <a href={`/admin/shops/${shop.id}/modules`}>{t("modules.title")}</a>
-            </p>
-          )}
-        </section>
-      ) : null}
+      <section class="card" id="cod">
+        <h2>{t("mod.cod.name")}</h2>
+        <p class="muted">{t("mod.cod.description")}</p>
+        {moduleEnabled(shop.settings, "cod") ? (
+          <p>
+            <a href={`/admin/shops/${shop.id}/modules/cod`}>{t("settings.open_settings")}</a>
+          </p>
+        ) : (
+          <p class="muted">
+            {t("settings.module_off")} <a href={`/admin/shops/${shop.id}/modules`}>{t("modules.title")}</a>
+          </p>
+        )}
+      </section>
     </>
   );
 }
 
 /** 会員とログイン: 会員機能の欄（owner / admin）と、ログインの方法（LINE・Google・パスキーは同梱モジュール） */
-function MembersSection(props: { shop: ShopRow; access: ShopAccess | undefined; membersOnlyReady?: boolean }) {
+function MembersSection(props: { shop: ShopRow; access: ShopAccess | undefined }) {
   const { shop, access } = props;
   const s = shop.settings ?? {};
   const admin = can(access, "admin");
@@ -637,15 +623,10 @@ function MembersSection(props: { shop: ShopRow; access: ShopAccess | undefined; 
             <input type="checkbox" name="members_password" value="on" checked={s["members_password"] === true} /> {t("shop.members_password")}
           </label>
           <p class="muted">{t("shop.members_password_hint")}</p>
-          {props.membersOnlyReady ? (
-            <>
-              <input type="hidden" name="checkout_members_only_present" value="1" />
-              <label>
-                <input type="checkbox" name="checkout_members_only" value="on" checked={s["checkout_members_only"] === true} /> {t("shop.checkout_members_only")}
-              </label>
-              <p class="muted">{t("shop.checkout_members_only_hint")}</p>
-            </>
-          ) : null}
+          <label>
+            <input type="checkbox" name="checkout_members_only" value="on" checked={s["checkout_members_only"] === true} /> {t("shop.checkout_members_only")}
+          </label>
+          <p class="muted">{t("shop.checkout_members_only_hint")}</p>
           <label>
             <input type="checkbox" name="marketing_consent" value="on" checked={s["marketing_consent"] === true} /> {t("shop.marketing_consent")}
           </label>
@@ -925,9 +906,8 @@ const FIELDS_ADD_SCRIPT = `(function(){
 const FIELD_TYPE_LABEL: Record<FieldType, MessageKey> = { text: "fields.type_text", textarea: "fields.type_textarea", number: "fields.type_number", url: "fields.type_url", select: "fields.type_select", image: "fields.type_image" };
 const FIELD_VIS_LABEL: Record<FieldVisibility, MessageKey> = { public: "fields.vis_public", card: "fields.vis_card", private: "fields.vis_private" };
 
-function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind: "product" | "customer"; flash: ReturnType<typeof flash>; filterReady?: boolean }) {
+function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind: "product" | "customer"; flash: ReturnType<typeof flash> }) {
   // お店の一覧の絞り込みに使う（0187）の欄。当てる前は出さない
-  const filterReady = props.filterReady === true;
   const { shop } = props;
   const product = props.kind === "product";
   const title = t(product ? "fields.title" : "customer_fields.title");
@@ -950,7 +930,7 @@ function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind
                 <th>{t("fields.col_type")}</th>
                 <th>{t("fields.col_options")}</th>
                 {product ? <th>{t("fields.col_visibility")}</th> : null}
-                {product && filterReady ? <th>{t("fields.col_filter")}</th> : null}
+                {product ? <th>{t("fields.col_filter")}</th> : null}
                 <th>{t("fields.col_delete")}</th>
               </tr>
             </thead>
@@ -995,7 +975,7 @@ function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind
                       </select>
                     </td>
                   ) : null}
-                  {product && filterReady ? (
+                  {product ? (
                     <td>
                       {/* お店の一覧の絞り込みに使う（0187）。公開の選択肢の項目だけ効く */}
                       <input type="checkbox" name={`f_filter_${i}`} value="on" checked={f?.filter === true} aria-label={f ? tf("fields.filter_label", { label: f.label }) : t("fields.col_filter")} />
@@ -1049,17 +1029,17 @@ async function settingsPage(c: AdminContext, section: SettingsSection) {
       body = <GeneralSection shop={shop} publicBaseUrl={base} slugMovesDomain={isTemplateDomain(domainTemplateFrom(c.get("adapters").config), shop)} />;
       break;
     case "shipping":
-      body = <ShippingSection shop={shop} access={access} audiences={await audienceChoices(c, shop)} saleFlags={await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION)} />;
+      body = <ShippingSection shop={shop} access={access} audiences={await audienceChoices(c, shop)} />;
       break;
     case "payments": {
       const cfg = c.get("adapters").config;
       const stripeKeySet = Boolean(cfg.get("STRIPE_SECRET_KEY") && cfg.get("STRIPE_WEBHOOK_SECRET"));
       const direct = await owner(c).db.from<{ id: string; enabled: boolean }>("hook_endpoints").selectOne("id,enabled", { eq: { shop_id: shop.id, url: bundledPluginUrl("stripe") } });
-      body = <PaymentsSection shop={shop} publicBaseUrl={base} stripeConnectConfigured={Boolean(cfg.get("STRIPE_SECRET_KEY") && cfg.get("STRIPE_CLIENT_ID"))} stripeDirectEnabled={Boolean(direct?.enabled) && stripeKeySet} codReady={await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, COD_MIGRATION)} payFeesReady={await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, PAYMENT_FEES_MIGRATION)} />;
+      body = <PaymentsSection shop={shop} publicBaseUrl={base} stripeConnectConfigured={Boolean(cfg.get("STRIPE_SECRET_KEY") && cfg.get("STRIPE_CLIENT_ID"))} stripeDirectEnabled={Boolean(direct?.enabled) && stripeKeySet} />;
       break;
     }
     case "members":
-      body = <MembersSection shop={shop} access={access} membersOnlyReady={await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, CHECKOUT_MEMBERS_ONLY_MIGRATION)} />;
+      body = <MembersSection shop={shop} access={access} />;
       break;
     case "advanced":
       body = <AdvancedSectionList shop={shop} access={access} />;
@@ -1115,8 +1095,7 @@ shops.get("/:shopId/fields", requireOwner, async (c: AdminContext) => {
   const shop = await loadShop(c, param(c, "shopId"), "catalog");
   // 定義は shops の行に置くので、settings の項目も要る（RLS、0024）
   if (!shop || !can(c.get("shopAccess"), "settings")) return c.text(t("shop.not_found"), 404);
-  const filterReady = await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, ATTR_FILTER_MIGRATION);
-  return c.html(<FieldsPage shop={shop} access={c.get("shopAccess")} kind="product" flash={flash(c.req.query("flash"))} filterReady={filterReady} />);
+  return c.html(<FieldsPage shop={shop} access={c.get("shopAccess")} kind="product" flash={flash(c.req.query("flash"))} />);
 });
 shops.get("/:shopId/customer-fields", requireOwner, async (c: AdminContext) => {
   const shop = await loadShop(c, param(c, "shopId"), "customers");
@@ -1213,10 +1192,9 @@ shops.post("/:shopId/shipping", requireOwner, async (c: AdminContext) => {
   // 会員の条件ごとの送料無料（0171）: 欄を出したときだけ書き換える（0171 の前は今の決まりを保つ）
   const currentCfg = parseShippingSettings((shop.settings ?? {})["shipping"]);
   const current = currentCfg.free_over_by_audience;
-  // セール商品を含まない（0183）: 当ててから欄を出す。当てる前は今の印のまま
-  const saleFlags = await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION);
-  const rules = audienceFreeRulesFromForm(f, await audienceChoices(c, shop), current, saleFlags);
-  const excludesSale = saleFlags ? f.free_over_excludes_sale === "on" : currentCfg.free_over_excludes_sale;
+  const rules = audienceFreeRulesFromForm(f, await audienceChoices(c, shop), current);
+  // セール商品を含まない（0183）
+  const excludesSale = f.free_over_excludes_sale === "on";
   // 離島などの地域（2026-12-05）: 名前と郵便番号のある行だけ。「お届けしない」は null（お届けできない）、料金が空は 0。形は parseShippingSettings でもう一度そろえる
   const remote = parseShippingSettings({
     remote_areas: Array.from({ length: REMOTE_AREAS_MAX }, (_, i) => ({
@@ -1266,8 +1244,8 @@ shops.post("/:shopId/members", requireOwner, async (c: AdminContext) => {
     members_enabled: f.members_enabled === "on",
     members_password: f.members_password === "on",
     marketing_consent: f.marketing_consent === "on",
-    // 注文は会員だけ（0165）: 欄があったときだけ書く（会員機能が OFF なら効かない）
-    ...(f.checkout_members_only_present === "1" ? { checkout_members_only: f.checkout_members_only === "on" } : {}),
+    // 注文は会員だけ（0165。会員機能が OFF なら効かない）
+    checkout_members_only: f.checkout_members_only === "on",
   };
   try {
     await updateShop(c, shopId, { settings });

@@ -16,10 +16,7 @@ import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
 import { moduleEnabled } from "../../modules/registry";
 import { EVENT_RELAY_MODULE, forgetRelayTargets } from "../../modules/event-relay/relay";
-import { migrated } from "../../db/migration-state";
 
-/** 失敗した配信を送り直す（hook_deliveries_retry、0186） */
-export const HOOK_RETRY_MIGRATION = "0186_hook_delivery_retry";
 /** 送り直しの結果の知らせ（?flash=retried&n=&skipped=） */
 function retryFlash(q: (k: string) => string | undefined): { kind: "ok" | "error"; text: string } | null {
   const code = q("flash");
@@ -189,14 +186,13 @@ hooks.get("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
   const shopId = param(c, "shopId");
   const shop = await loadShop(c, shopId, "integrations");
   if (!shop) return c.text(t("shop.not_found"), 404);
-  const [endpoints, deliveries, retryReady] = await Promise.all([
+  const [endpoints, deliveries] = await Promise.all([
     db.from<EndpointRow>("hook_endpoints").select("*", { eq: { shop_id: shopId }, order: "created_at.asc" }),
     db.from<DeliveryRow>("hook_deliveries").select("id,endpoint_id,event,status,attempts,last_status,last_error,created_at,next_attempt_at", { eq: { shop_id: shopId }, order: "created_at.desc", limit: 50 }),
-    migrated({ db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION),
   ]);
   const names = new Map(endpoints.map((e) => [e.id, e.name]));
-  // 送り直せる連携（0186 が当たっていて有効なもの）
-  const retryable = new Set(retryReady ? endpoints.filter((e) => e.enabled).map((e) => e.id) : []);
+  // 送り直せる連携（0186。有効なもの）
+  const retryable = new Set(endpoints.filter((e) => e.enabled).map((e) => e.id));
   const f = flash(c.req.query("flash"));
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("hooks.title")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("hooks.title") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "hooks" }}>
@@ -411,13 +407,12 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
   const { shop, endpoint } = data;
   const secret = sessionSecret(c);
   // つないだ連携（0088）は接続ごとの署名シークレットをプラグインに渡し済み。画面には出さない
-  const [conn, deliveries, retryReady] = await Promise.all([
+  const [conn, deliveries] = await Promise.all([
     connectionOf(c, endpoint.id),
     owner(c).db.from<DeliveryRow>("hook_deliveries").select("id,endpoint_id,event,status,attempts,last_status,last_error,created_at,next_attempt_at", { eq: { shop_id: shop.id, endpoint_id: endpoint.id }, order: "created_at.desc", limit: 20 }),
-    migrated({ db: owner(c).db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION),
   ]);
   // 失敗した配信を送り直す（0186）。有効な連携で、失敗した配信があるときだけ（表の 20 件より古い失敗もあるので別に 1 件だけ引く）
-  const anyFailed = retryReady && endpoint.enabled
+  const anyFailed = endpoint.enabled
     ? deliveries.some((d) => d.status === "failed") || (await owner(c).db.from<DeliveryRow>("hook_deliveries").select("id", { eq: { shop_id: shop.id, endpoint_id: endpoint.id, status: "failed" }, limit: 1 })).length > 0
     : false;
   const canRetry = anyFailed;
@@ -645,7 +640,6 @@ hooks.post("/:shopId/hooks/:endpointId/retry", requireOwner, async (c: AdminCont
   const { shop, endpoint } = data;
   const base = `/admin/shops/${shop.id}/hooks/${endpoint.id}`;
   const db = owner(c).db;
-  if (!(await migrated({ db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION))) return c.redirect(`${base}?flash=generic`);
   if (!endpoint.enabled) return c.redirect(`${base}?flash=retry_disabled#deliveries`);
   // ids はチェックボックスのくり返し
   const body = await c.req.parseBody({ all: true });

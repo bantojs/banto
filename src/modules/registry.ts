@@ -48,7 +48,7 @@ export const MODULES: readonly ModuleDef[] = [
   // 配送日時の指定（時間帯はヤマト・佐川で共通の区分）。注文の orders.delivery（0018）に入る（docs/delivery-time.md）
   { id: "delivery_time", category: "orders", name: "mod.delivery_time.name", description: "mod.delivery_time.description", perm: "settings", adminPath: "delivery-time" },
   // 代金引換（支払いを待たずに受付（未入金）で確定し、入金は運営者が記録する。手数料・上限・会員だけ。0157_mod_cod、docs/cod.md）
-  { id: "cod", category: "orders", name: "mod.cod.name", description: "mod.cod.description", perm: "settings", adminPath: "cod", migration: COD_MIGRATION },
+  { id: "cod", category: "orders", name: "mod.cod.name", description: "mod.cod.description", perm: "settings", adminPath: "cod" },
   // 送り状 CSV（ヤマト B2 クラウド・佐川 e飛伝Ⅲ）。Shift_JIS への変換はブラウザ（docs/shipping-labels.md）
   { id: "shipping_labels", category: "orders", name: "mod.shipping_labels.name", description: "mod.shipping_labels.description", perm: "orders", adminPath: "shipping-labels" },
   // お店で試着（決済なし。店舗と営業日・申し込み・在庫の取り置き。0025_store_tryon、docs/store-tryon.md）
@@ -77,7 +77,7 @@ export const MODULES: readonly ModuleDef[] = [
   // 会員のお気に入り（本人・運営者・AI 用 API と連携。ゲストはブラウザに覚えてログインで移す。0123_mod_favorites、docs/favorites.md）
   { id: "favorites", category: "members", name: "mod.favorites.name", description: "mod.favorites.description", perm: "customers" },
   // 会員へのお知らせと既読（置かれたものを出して既読を覚えるだけ。だれに・いつは管理画面と外部プラグイン。0155_mod_member_news、docs/member-news.md）
-  { id: "member_news", category: "members", name: "mod.member_news.name", description: "mod.member_news.description", perm: "marketing", adminPath: "member-news", migration: MEMBER_NEWS_MIGRATION },
+  { id: "member_news", category: "members", name: "mod.member_news.name", description: "mod.member_news.description", perm: "marketing", adminPath: "member-news" },
   // 洗濯表示（JIS L 0001 の記号番号。カテゴリーで決めて商品で上書き。記号の絵は運営者が持ち込む。0127_mod_care_labels、docs/care-labels.md）
   { id: "care_labels", category: "catalog", name: "mod.care_labels.name", description: "mod.care_labels.description", perm: "catalog", adminPath: "care-labels" },
 ];

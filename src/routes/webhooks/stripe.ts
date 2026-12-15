@@ -3,10 +3,9 @@ import type { AppEnv } from "../../app";
 import { webhookBody } from "./body";
 import { PrivilegedRpcError, createPrivilegedDb, type OrderInput, type PrivilegedDb } from "../../db/privileged";
 import { confirmFromWebhook } from "../../payments/webhook-confirm";
-import { STRIPE_RESERVATION_ACCOUNT_MIGRATION, createStripeClient, verifyStripeSignature, type CheckoutSession, type StripeEvent } from "../../payments/stripe";
-import { migrationStateFor, type Ctx } from "../common";
+import { createStripeClient, verifyStripeSignature, type CheckoutSession, type StripeEvent } from "../../payments/stripe";
+import { type Ctx } from "../common";
 import { PLATFORM_PAYMENT_ACCOUNT } from "../../orders/cancel";
-import { migrated } from "../../db/migration-state";
 
 /**
  * Stripe Webhook（Connect: 接続済みアカウントのイベント）。
@@ -177,8 +176,6 @@ function invalidUuid(e: unknown): boolean {
 /** 0189: 通知の決済ページが、Banto がこの予約のために通知のアカウントで作ったものか（0189 の前・残っていない・ID の形が違うなら false） */
 async function bantoSession(c: Ctx, url: string, db: PrivilegedDb, reservationId: string, shopId: string, account: string, sessionId: unknown): Promise<boolean> {
   if (typeof sessionId !== "string" || !sessionId) return false;
-  const state = migrationStateFor(c, url);
-  if (!state || !(await migrated(state, STRIPE_RESERVATION_ACCOUNT_MIGRATION))) return false;
   try {
     const r = await db.reservationStripeSession(reservationId, shopId);
     return r !== null && r.account === account && r.session === sessionId;

@@ -7,10 +7,9 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";
 import { DbError } from "../../db/client";
-import { migrated } from "../../db/migration-state";
 import type { ShopRow } from "../../db/types";
 import { t, tf } from "../../i18n";
-import { FEE_MAX, FEE_MAX_TIERS, KOMOJU_TYPE_RE, PAYMENT_FEE_MAX_TYPES, PAYMENT_FEES_MIGRATION, paymentFeeRules, paymentFeeWarnings, type FeeRule, type PaymentFeeWarning } from "../../commerce/payment-fees";
+import { FEE_MAX, FEE_MAX_TIERS, KOMOJU_TYPE_RE, PAYMENT_FEE_MAX_TYPES, paymentFeeRules, paymentFeeWarnings, type FeeRule, type PaymentFeeWarning } from "../../commerce/payment-fees";
 import { parsePaymentTypes } from "../../plugins/komoju";
 import { komojuTypeLabel } from "../../commerce/checkout";
 import { parseTiers, tiersText } from "../../modules/cod/admin";
@@ -21,11 +20,6 @@ import { loadShop } from "./shops";
 import { NotSavedNotice, failCode, updateShop } from "./shop-save";
 
 export const paymentFeesAdmin = new Hono<AppEnv>();
-
-/** 0170 が当たっているか（入口のリンクにも使う） */
-export async function paymentFeesReady(c: AdminContext): Promise<boolean> {
-  return migrated({ db: owner(c).db, cache: c.get("adapters").cache }, PAYMENT_FEES_MIGRATION);
-}
 
 /** KOMOJU のプラグインの「受け付ける支払い方法」。プラグインが無い・読めない（項目 integrations が無い）ときは null（警告を出さない） */
 async function komojuConfigured(c: AdminContext, shopId: string): Promise<string[] | null> {
@@ -45,7 +39,6 @@ function warningText(w: PaymentFeeWarning): string {
 }
 
 async function scope(c: AdminContext): Promise<ShopRow | null> {
-  if (!(await paymentFeesReady(c))) return null;
   return loadShop(c, param(c, "shopId"), "settings");
 }
 

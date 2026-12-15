@@ -2,7 +2,7 @@
  * AI 用トークンでの操作をまとめる層（docs/ai-access.md）。REST（/api/v1）と MCP（/mcp）の両方がここを使う。
  * 権限の判定は SQL（api_*）側。ここはトークンのハッシュ化、エラーの分類、画像の取り込みだけを担う。
  */
-import { PAYMENT_STATUS_MIGRATION, cancellable } from "../orders/payment";
+import { cancellable } from "../orders/payment";
 import { VARIANT_SIZES, imageKeys, readVariantFiles, thumbWidthOf, variantKey } from "../media/variants";
 import type { PrivilegedDb } from "../db/privileged";
 import { PrivilegedRpcError } from "../db/privileged";
@@ -14,8 +14,7 @@ import type { ConfigAdapter } from "../adapters/types";
 import { CancelError, refundPayment } from "../orders/cancel";
 import { withTrackingInfo } from "../orders/tracking";
 import { withOrderItemMedia } from "../orders/item-media";
-import { migrated, type MigrationStateDeps } from "../db/migration-state";
-import { CUSTOMER_COUPONS_MIGRATION, couponCursorOf, readCouponCursor, type CustomerCouponPage } from "../coupons/customer-grants";
+import { couponCursorOf, readCouponCursor, type CustomerCouponPage } from "../coupons/customer-grants";
 import { planLimitOf } from "../plan/limits";
 import { attachmentResponse, removeAttachments, storeAttachments } from "../modules/inquiries/attachments";
 import type { Mailer } from "../mail/send";
@@ -31,17 +30,13 @@ import { getLocale } from "../i18n";
 import { APP_DATA_KEY_RE, isAppDataKind } from "../apps/app-data";
 import { shopImageUrl } from "../pages/markdown";
 import { articleFieldDefs } from "../blog/fields";
-import { AUDIENCE_API_MIGRATION } from "../members/audience";
-import { FIELD_DEFS_MIGRATION, RELEASED_AT_MIGRATION, SALE_DATES_MIGRATION, SEARCH_KEYWORDS_MIGRATION, STORE_ONLY_MIGRATION, productFields } from "../products/fields";
+import { productFields } from "../products/fields";
 import { customerFields } from "../customers/fields";
 
 import { getTimeZone } from "../i18n/time";
 import { IDEMPOTENCY_KEY_RE, LineInputError, lineMessagesFrom, pushLine, type LineSendStatus } from "../line/send";
 import { lineTokenFor } from "../plugins/line_token";
 import { paymentLinkUrl, payUntilLabel, sealResumeToken } from "../commerce/payment-resume";
-
-/** お支払いのお願いの中身を返す口（0182） */
-export const PAYMENT_REMINDER_API_MIGRATION = "0182_api_payment_reminder";
 
 
 /** テーマ（theme:write / theme:publish、0072）。プレビューのリンクを作る秘密・お店の画面の URL・CPU の上限を気にしなくてよいランタイムか */
@@ -266,7 +261,6 @@ export class ApiService {
     private readonly storage: StorageAdapter,
     private readonly fetchImpl: typeof fetch,
     private readonly config: ConfigAdapter,
-    private readonly migrationState: MigrationStateDeps | null,
     /** 外から渡された URL を開く fetch（Node では社内のアドレスに繋がない） */
     private readonly publicFetch: typeof fetch = fetchImpl,
     private readonly inquiryMail: InquiryMailDeps | null = null,
@@ -277,12 +271,11 @@ export class ApiService {
     private readonly publicBase: string | null = null,
   ) {}
 
-  /** migrationState: 新しいマイグレーションを使う項目を、適用されるまで受け付けないため（null なら新しい項目は受け付けない） */
   static async forToken(
     rawToken: string,
-    deps: { db: PrivilegedDb; storage: StorageAdapter; fetch: typeof fetch; publicFetch?: typeof fetch | undefined; config: ConfigAdapter; migrationState: MigrationStateDeps | null; inquiryMail?: InquiryMailDeps | null; privateStorage?: StorageAdapter | null | undefined; theme?: ThemeApiDeps | null; publicBase: string },
+    deps: { db: PrivilegedDb; storage: StorageAdapter; fetch: typeof fetch; publicFetch?: typeof fetch | undefined; config: ConfigAdapter; inquiryMail?: InquiryMailDeps | null; privateStorage?: StorageAdapter | null | undefined; theme?: ThemeApiDeps | null; publicBase: string },
   ): Promise<ApiService> {
-    return new ApiService(deps.db, await hashApiToken(rawToken), deps.storage, deps.fetch, deps.config, deps.migrationState, deps.publicFetch ?? deps.fetch, deps.inquiryMail ?? null, deps.privateStorage ?? null, deps.theme ?? null, deps.publicBase);
+    return new ApiService(deps.db, await hashApiToken(rawToken), deps.storage, deps.fetch, deps.config, deps.publicFetch ?? deps.fetch, deps.inquiryMail ?? null, deps.privateStorage ?? null, deps.theme ?? null, deps.publicBase);
   }
 
   /** テーマの置き場（公開しない置き場があればそこ。versions.ts の themeStorage） */
@@ -305,15 +298,6 @@ export class ApiService {
   /** 明細の画像の候補（image_candidates）を image に直す（注文 0174・お店で試着 0175） */
   private itemsOut<T extends Record<string, unknown>>(r: T): T {
     return withOrderItemMedia(r, this.mediaBase());
-  }
-
-  private migratedTo(version: string): Promise<boolean> {
-    return this.migrationState ? migrated(this.migrationState, version) : Promise.resolve(false);
-  }
-
-  /** 当てていない DB の更新を使う口は 409 migration_required（関数が無いまま呼んで 502 にしない） */
-  private async requireMigration(version: string): Promise<void> {
-    if (!(await this.migratedTo(version))) throw new ApiError("migration_required", `this needs the database update ${version}; apply it from the admin screen (Update)`, 409);
   }
 
   private async call<T>(fn: `api_${string}`, args: Record<string, unknown>): Promise<T> {
@@ -351,12 +335,10 @@ export class ApiService {
    * 読み取りは管理画面と同じ読み手（fieldDefinitions）を通す。書き込みは丸ごと置き換えで、形の検査は DB
    */
   fieldDefsGet = async (kind: "product" | "customer") => {
-    await this.requireMigration(FIELD_DEFS_MIGRATION);
     const r = await this.call<{ fields: unknown }>("api_field_defs_get", { p_kind: kind });
     return { fields: kind === "product" ? productFields({ product_fields: r.fields }) : customerFields({ customer_fields: r.fields }) };
   };
   fieldDefsSet = async (kind: "product" | "customer", body: unknown) => {
-    await this.requireMigration(FIELD_DEFS_MIGRATION);
     const fields = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>)["fields"] : body;
     const r = await this.call<{ fields: unknown }>("api_field_defs_set", { p_kind: kind, p_fields: fields ?? null });
     // 応答も読み取りと同じ読み手を通す（PUT と GET で形を揃える）
@@ -364,16 +346,10 @@ export class ApiService {
   };
   /** 会員の条件の一覧（products:read、0144。モジュール audiences が ON のショップだけ） */
   audiencesList = async () => {
-    await this.requireMigration(AUDIENCE_API_MIGRATION);
     return this.call<{ items: { id: string; name: string; product_usable: boolean }[] }>("api_audiences_list", {});
   };
   /** 会員の条件の欄（0144）は、当てていない DB では黙って捨てられるので先に断る */
   private async requireAudienceFields(values: Record<string, unknown>): Promise<void> {
-    if (["audience", "audience_mode", "audience_hide"].some((k) => k in values)) await this.requireMigration(AUDIENCE_API_MIGRATION);
-    if ("released_at" in values) await this.requireMigration(RELEASED_AT_MIGRATION);
-    if ("publish_at" in values) await this.requireMigration(SALE_DATES_MIGRATION);
-    if ("store_only" in values) await this.requireMigration(STORE_ONLY_MIGRATION);
-    if ("search_keywords" in values) await this.requireMigration(SEARCH_KEYWORDS_MIGRATION);
   }
   skuCreate = (productId: string, values: Record<string, unknown>) => this.call<Record<string, unknown>>("api_sku_create", { p_product_id: productId, p_values: values });
   skuUpdate = (skuId: string, values: Record<string, unknown>) => this.call<Record<string, unknown>>("api_sku_update", { p_sku_id: skuId, p_values: values });
@@ -430,7 +406,6 @@ export class ApiService {
 
   /** 入金を記録する（未入金の注文、0156。orders:write）。order.paid を出すのは DB */
   async orderPaymentRecord(id: string): Promise<Record<string, unknown>> {
-    await this.requireMigration(PAYMENT_STATUS_MIGRATION);
     return this.orderOut(await this.call<Record<string, unknown>>("api_order_payment_record", { p_order_id: id }));
   }
 
@@ -699,7 +674,6 @@ export class ApiService {
    * 確定・取りやめ・期限切れは 404
    */
   reservationPaymentReminder = async (id: string) => {
-    await this.requireMigration(PAYMENT_REMINDER_API_MIGRATION);
     if (!isUuid(id)) throw new ApiError("not_found", "reservation not found", 404);
     const r = await this.call<Record<string, unknown> & { reservation_id: string; shop_id: string; expires_at: string; shop: { slug: string; domain: string | null } }>("api_reservation_payment_reminder", { p_reservation_id: id });
     const { shop, shop_id, ...rest } = r;
@@ -875,7 +849,6 @@ export class ApiService {
    * 鍵は呼ぶたびに受け取り、保存しない（docs/ai-access.md「会員の結びつけの一覧」）
    */
   customersLinks = async (q: { linkKey: string | undefined; limit?: number; offset?: number }) => {
-    await this.requireMigration("0167_customer_links");
     const key = q.linkKey ?? "";
     // 見出しの値は ASCII の見える文字だけ（空白・ASCII の外は、見出しの読み方で前後が削られたり別のバイトになったりして、黙って違うハッシュになるため）
     if (!LINK_KEY_RE.test(key)) throw new ApiError("invalid", `invalid_link_key: send X-Banto-Link-Key with ${LINK_KEY_MIN} to ${LINK_KEY_MAX} visible ASCII characters`, 400);
@@ -890,7 +863,6 @@ export class ApiService {
     const cid = uuidOr404(id);
     const before = readCouponCursor(q.after);
     if (q.after !== undefined && !before) throw new ApiError("invalid", "invalid_cursor: pass the cursor from the previous response as after", 400);
-    await this.requireMigration(CUSTOMER_COUPONS_MIGRATION);
     const r = await this.call<CustomerCouponPage>("api_customer_coupons", { p_customer_id: cid, p_limit: q.limit ?? 50, p_before: before });
     return { items: r.items, cursor: couponCursorOf(r.next) };
   };

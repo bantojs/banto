@@ -187,9 +187,5 @@ describe("管理画面: KOMOJU の支払い方法ごとの手数料（0170）", 
     res = await admin.post(base, { rows: "1", type_0: "konbini", fee_jpy_0: "220", remove_0: "on" });
     expect(res.headers.get("location")).toBe(`${base}?flash=saved`);
     expect(shop["settings"] as Record<string, unknown>).not.toHaveProperty("payment_fees");
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== "0170_payment_fees");
-    const fresh = await Browser.loggedIn(appWith(sb), "owner@example.com", "password-123");
-    expect((await fresh.get(base)).status).toBe(404);
-    expect(await (await fresh.get(`/admin/shops/${shop.id}/settings/payments`)).text()).not.toContain(`href="${base}"`);
   });
 });

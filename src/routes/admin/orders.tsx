@@ -22,12 +22,11 @@ import { RECEIPT_MODULE, adminReceipt } from "../../modules/receipt/admin";
 import { receiptAvailable } from "../../modules/receipt/data";
 import { adminPackingSlip, packingSlipResponse, type SlipOrderRow } from "../../modules/packing-slip/admin";
 import { PACKING_SLIP_MAX, PACKING_SLIP_MODULE } from "../../modules/packing-slip/render";
-import { PAYMENT_STATUS_MIGRATION, cancellable, payable, shippable, unpaid } from "../../orders/payment";
+import { cancellable, payable, shippable, unpaid } from "../../orders/payment";
 import { deliveryText } from "../../modules/delivery-time";
 import { TRACKING_CARRIERS, carrierLabel, isTrackingCarrier, normalizeTracking, trackingUrl } from "../../orders/tracking";
 import { ORDER_NOTE_MAX_CHARS, orderTagsOf, parseOrderTags } from "../../orders/tags";
 import { SearchBar, readSort, searchChips, searchHref, type SearchParams } from "./search";
-import { migrated } from "../../db/migration-state";
 import { ViewTabs, viewsOf } from "./views";
 import { can } from "./access";
 import { CsvExportPanel, csvBody, csvHeaders, csvName, csvTruncatedLine, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
@@ -134,9 +133,8 @@ const ORDER_CSV_PRESETS: Record<string, CsvPreset> = {
 /** 一覧の条件の名前（「すべて」で外すもの） */
 const ORDER_CONDITIONS = ["q", "status", "tag", "payment", "paid", "from", "to", "min", "max", "sort"] as const;
 
-/** 状態の選択肢。受付（pending）は 0156 から（それより前の DB では知らない値なので出さない） */
+/** 状態の選択肢。受付（pending）は 0156 から */
 const ORDER_STATUSES = ["pending", "paid", "shipped", "cancelled", "refunded"] as const;
-const statusesFor = (paymentStatusOn: boolean) => ORDER_STATUSES.filter((s) => paymentStatusOn || s !== "pending");
 const ORDER_PAYMENTS = ["stripe", "komoju", "amazon_pay", "free"] as const;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const YEN_RE = /^\d{1,9}$/;
@@ -172,8 +170,6 @@ function orderSearchParams(c: AdminContext): SearchParams {
 async function listOrders(c: AdminContext, shopId: string, opts: { limit: number; after?: PagePosition }): Promise<{ rows: OrderListRow[]; params: SearchParams }> {
   const { db } = owner(c);
   const params = orderSearchParams(c);
-  // 受付（pending）は 0156 から。当てる前の DB では知らない値なので絞らない
-  if (params["status"] === "pending" && !(await migrated({ db, cache: c.get("adapters").cache }, PAYMENT_STATUS_MIGRATION))) params["status"] = "";
   const { q } = params as { q: string };
   const filters = Object.fromEntries(Object.entries(params).filter(([k, v]) => k !== "q" && v !== ""));
   if (q || Object.keys(filters).length > 0) {
@@ -225,8 +221,6 @@ orders.get("/:shopId/orders", requireOwner, async (c: AdminContext) => {
   const query = listHref.slice(base.length);
   const tagHref = (v: string) => searchHref(base, { ...params, q: "", tag: v });
   const chips = searchChips(base, params, orderChipLabel);
-  // 未入金で絞る（0156）
-  const paymentStatusOn = await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, PAYMENT_STATUS_MIGRATION);
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("order.list")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("order.list") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "orders" }}>
       <PageHead title={t("order.list")}>
@@ -245,7 +239,7 @@ orders.get("/:shopId/orders", requireOwner, async (c: AdminContext) => {
           {t("order.status")}
           <select name="status">
             <option value="">{t("product.state_all")}</option>
-            {statusesFor(paymentStatusOn).map((st) => (
+            {ORDER_STATUSES.map((st) => (
               <option value={st} selected={params["status"] === st}>
                 {statusLabel(st)}
               </option>
@@ -264,17 +258,15 @@ orders.get("/:shopId/orders", requireOwner, async (c: AdminContext) => {
                 ))}
               </select>
             </label>
-            {paymentStatusOn ? (
-              <label>
-                {t("order.payment_status")}
-                <select name="paid">
-                  <option value="">{t("search.any")}</option>
-                  <option value="unpaid" selected={params["paid"] === "unpaid"}>
-                    {t("order.unpaid")}
-                  </option>
-                </select>
-              </label>
-            ) : null}
+            <label>
+              {t("order.payment_status")}
+              <select name="paid">
+                <option value="">{t("search.any")}</option>
+                <option value="unpaid" selected={params["paid"] === "unpaid"}>
+                  {t("order.unpaid")}
+                </option>
+              </select>
+            </label>
             <label>
               {t("search.from")}
               <input type="date" name="from" value={params["from"] ?? ""} />

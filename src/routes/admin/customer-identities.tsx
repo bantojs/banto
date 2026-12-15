@@ -11,7 +11,6 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";
 import { DbError } from "../../db/client";
-import { migrated } from "../../db/migration-state";
 import { t, tf, type MessageKey } from "../../i18n";
 import { customerFields } from "../../customers/fields";
 import { parseCsv } from "../../util/csv";
@@ -228,7 +227,6 @@ async function guard(c: AdminContext) {
   const shopId = param(c, "shopId");
   const shop = await loadShop(c, shopId, "admin");
   if (!shop) return null;
-  if (!(await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, IDENTITY_IMPORT_MIGRATION))) return null;
   return shop;
 }
 

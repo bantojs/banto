@@ -83,6 +83,14 @@ export function ga4Params(e: ShopEvent): Record<string, unknown> {
 /** <script> の中に置く JSON（</script> や <!-- で抜けさせない） */
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
+/**
+ * GA4 に渡す URL から、Banto が URL に載せる券を外す（完了画面の ?s=・お問い合わせ・会員のログインのリンクの ?t=・?c=・token。
+ * gtag は既定で page_location と page_referrer に URL を丸ごと送るので、券を持った人ならできる操作（取りやめ・照会）を GA4 を読める人に渡さない）。
+ * utm_* など分析に使う値は残す
+ */
+export const GA4_SCRUB_PARAMS = ["s", "t", "c", "token"] as const;
+const GA4_CONFIG_SCRUB = `function bantoScrub(h){try{var u=new URL(h);${JSON.stringify(GA4_SCRUB_PARAMS)}.forEach(function(k){u.searchParams.delete(k)});return u.href}catch(e){return ""}}`;
+
 export function ga4Tags(id: string, events: readonly ShopEvent[], opts: { serverPurchase?: boolean } = {}): HeadTag[] {
   const calls = events
     // サーバーから送るショップ（0193）は、二重に数えないよう purchase をブラウザから送らない
@@ -91,7 +99,7 @@ export function ga4Tags(id: string, events: readonly ShopEvent[], opts: { server
     .join("");
   return [
     { kind: "script", src: `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}` },
-    { kind: "inline-script", code: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());gtag("config",${scriptJson(id)});${calls}` },
+    { kind: "inline-script", code: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());${GA4_CONFIG_SCRUB}gtag("config",${scriptJson(id)},{page_location:bantoScrub(location.href),page_referrer:document.referrer?bantoScrub(document.referrer):undefined});${calls}` },
   ];
 }
 

@@ -7,7 +7,7 @@
 import { AuthError } from "../auth/supabase";
 import { supabaseHeaders } from "./api-keys";
 import { ACTOR_HEADER } from "../audit";
-import { NOTICE_TEXTS_MIGRATION, type NoticeTextRow } from "../notices/templates";
+import type { NoticeTextRow } from "../notices/templates";
 import type { MemberNewsList } from "../modules/member-news";
 
 /** お知らせの受け取り方（0176: all = メールと LINE、line = LINE だけ。0194: mail = メールだけ） */
@@ -354,9 +354,7 @@ export interface PrivilegedDb {
   tryonExpire(today: string): Promise<number>;
   /** 来店期限の前日のお知らせを積む（0152。today・hour はショップの時間帯） */
   tryonRemind(today: string, hour: number): Promise<number>;
-  /** 当たっているマイグレーションの版（banto_setup_state。Cron が新しい関数を呼ぶ前に確かめる） */
-  appliedMigrations(): Promise<string[]>;
-  /** ショップが直したお知らせの文面（0154。当てる前の DB・行が無ければ []）。その知らせのメールと LINE の行 */
+  /** ショップが直したお知らせの文面（0154。行が無ければ []）。その知らせのメールと LINE の行 */
   shopNoticeTexts(shopId: string, kind: string): Promise<NoticeTextRow[]>;
   /** 公開日を過ぎた非公開の商品を公開する（0148）。公開した数 */
   publishScheduledProducts(): Promise<number>;
@@ -764,15 +762,9 @@ export function createPrivilegedDb(opts: PrivilegedDbOptions): PrivilegedDb {
     tryonLineRecipient: (requestId, shopId) => rpc("tryon_line_recipient", { p_request_id: requestId, p_shop_id: shopId }),
     tryonExpire: (today) => rpc("tryon_expire", { p_today: today }),
     tryonRemind: (today, hour) => rpc("tryon_remind", { p_today: today, p_hour: hour }),
-    appliedMigrations: async () => {
-      const r = await rpc<{ migrations?: unknown } | null>("banto_setup_state", {});
-      return Array.isArray(r?.migrations) ? r.migrations.filter((x): x is string => typeof x === "string") : [];
-    },
     async shopNoticeTexts(shopId, kind) {
       // 文面が読めない（DB の一時的な誤りなど）ときは既定の文面で送る。注文の知らせそのものを止めない（docs/notices.md「送るとき」）
       try {
-        const state = await rpc<{ migrations?: unknown } | null>("banto_setup_state", {});
-        if (!(Array.isArray(state?.migrations) && state.migrations.includes(NOTICE_TEXTS_MIGRATION))) return [];
         const res = await doFetch(`${base}/rest/v1/shop_notice_texts?select=kind,channel,subject,body&shop_id=eq.${encodeURIComponent(shopId)}&kind=eq.${encodeURIComponent(kind)}`, { headers });
         if (!res.ok) return [];
         return (await res.json()) as NoticeTextRow[];

@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";
 import { DbError } from "../../db/client";
-import { migrated } from "../../db/migration-state";
 import type { CategoryRow, ShopRow } from "../../db/types";
 import { t, tf, type MessageKey } from "../../i18n";
 import { isoToZonedInput, zonedInputToIso, formatDateTime } from "../../i18n/time";
@@ -122,12 +121,6 @@ function describe(r: PriceRuleRow, audiences: Map<string, string>): string {
   return `${audiences.get(r.audience_id) ?? "?"} · ${price}${r.exclude_sale ? ` · ${t("mprice.exclude_sale_short")}` : ""}`;
 }
 
-/** 0188: 決まりに「セール品には使わない」を持てるか */
-export const MEMBER_PRICE_EXCLUDE_SALE_MIGRATION = "0188_member_price_exclude_sale";
-function saleReady(c: AdminContext): Promise<boolean> {
-  return migrated({ db: owner(c).db, cache: c.get("adapters").cache }, MEMBER_PRICE_EXCLUDE_SALE_MIGRATION);
-}
-
 const FLASH: Record<string, { kind: "ok" | "error"; key: MessageKey }> = {
   saved: { kind: "ok", key: "mprice.saved" },
   deleted: { kind: "ok", key: "mprice.deleted" },
@@ -185,7 +178,7 @@ priceRulesAdmin.get("/", requireOwner, async (c: AdminContext) => {
   );
 });
 
-function EditPage(props: { shop: ShopRow; id: string | null; draft: Draft; audiences: { id: string; name: string }[]; categories: CategoryRow[]; access: { role: string; perms: readonly string[] } | undefined; saleReady: boolean; error?: string }) {
+function EditPage(props: { shop: ShopRow; id: string | null; draft: Draft; audiences: { id: string; name: string }[]; categories: CategoryRow[]; access: { role: string; perms: readonly string[] } | undefined; error?: string }) {
   const { shop, draft: d } = props;
   const action = props.id ? `${base(shop)}/${props.id}` : base(shop);
   return (
@@ -249,11 +242,9 @@ function EditPage(props: { shop: ShopRow; id: string | null; draft: Draft; audie
           </label>
           <input name="amount" value={d.amount} required inputmode="numeric" pattern="[0-9]{1,8}" aria-label={t("mprice.price")} style="width:10rem" />
           <p class="muted">{t("mprice.price_hint")}</p>
-          {props.saleReady ? (
-            <label style="display:block;margin-top:.5rem">
-              <input type="checkbox" name="exclude_sale" value="on" checked={d.excludeSale} /> {t("mprice.exclude_sale")}
-            </label>
-          ) : null}
+          <label style="display:block;margin-top:.5rem">
+            <input type="checkbox" name="exclude_sale" value="on" checked={d.excludeSale} /> {t("mprice.exclude_sale")}
+          </label>
         </fieldset>
         <label for="starts">{t("mprice.starts")}</label>
         <input id="starts" type="datetime-local" name="starts" value={d.starts} />
@@ -284,7 +275,7 @@ const EMPTY: Draft = { name: "", audience_id: "", products: "", skus: "", catego
 
 async function page(c: AdminContext, shop: ShopRow, id: string | null, draft: Draft, error?: string, status: 200 | 400 = 200) {
   const [audiences, categories] = await Promise.all([audiencesOf(c, shop), loadCategories(owner(c).db, shop.id)]);
-  return c.html(<EditPage shop={shop} id={id} draft={draft} audiences={audiences} categories={categories} access={c.get("shopAccess")} saleReady={await saleReady(c)} {...(error ? { error } : {})} />, status);
+  return c.html(<EditPage shop={shop} id={id} draft={draft} audiences={audiences} categories={categories} access={c.get("shopAccess")} {...(error ? { error } : {})} />, status);
 }
 
 priceRulesAdmin.get("/new", requireOwner, async (c: AdminContext) => {
@@ -368,8 +359,7 @@ async function save(c: AdminContext, id: string | null) {
     starts_at: startsIso,
     ends_at: endsIso,
     enabled: draft.enabled,
-    // 0188 を当てる前は列が無いので送らない（今までどおりセール品にも効く）
-    ...((await saleReady(c)) ? { exclude_sale: draft.excludeSale } : {}),
+    exclude_sale: draft.excludeSale,
   };
   try {
     if (id) await db.from("price_rules").update(values, { id, shop_id: shop.id });

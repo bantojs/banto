@@ -131,12 +131,10 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
   const first = !cursor && !query.offset;
   const [page, facets] = await Promise.all([sf.productPage(shop, query, categories, { cursor, count: first, listing: true }), d.sf.productFacets(shop, categories)]);
   if (!page) return c.json({ error: "invalid_request", field: "cursor" }, 400);
-  // タグ 2 つ以上・価格は 0150 から（黙って絞らずに返さない）
-  if (page.filtersIgnored || page.optionsIgnored || page.saleIgnored || page.attrsIgnored || page.audienceIgnored) return c.json({ error: "migration_required" }, 409);
   const catById = new Map(categories.map((x) => [x.id, x]));
   const cardFields = productFields(shop.settings).filter((f) => f.card);
   return c.json({
-    products: page.items.map(({ product, image, minPrice, compareAt, attributes, saleDates }) => ({
+    products: page.items.map(({ product, image, minPrice, compareAt, attributes }) => ({
       id: product.id,
       slug: product.slug,
       name: product.name,
@@ -154,7 +152,7 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
       updated_at: product.updated_at,
       /** 発売日（0146、無ければ null）。新着順（sort=new）はこの日、無ければ created_at */
       released_at: product.released_at ?? null,
-      coming_soon: saleDates === true && comingSoon(product),
+      coming_soon: comingSoon(product),
     })),
     total: page.total,
     total_capped: page.totalCapped,
