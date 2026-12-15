@@ -1,15 +1,14 @@
-import { migrationStateFor, type Ctx } from "./common";
+import { type Ctx } from "./common";
 import { createPrivilegedDb, type PrivilegedDb } from "../db/privileged";
 import { createStripeClient, type StripeClient } from "../payments/stripe";
-import { PAYMENT_RESUME_MIGRATION, createKomojuClient } from "../plugins/komoju";
+import { createKomojuClient } from "../plugins/komoju";
 import type { ResumeDeps } from "../commerce/payment-resume";
 import { amazonPayFromConfig } from "../plugins/amazon_pay";
 import type { CouponSource, PaymentSetup, PlaceOrderDeps } from "../commerce/checkout";
 import type { PublicShop } from "../storefront/data";
 import { moduleEnabled } from "../modules/registry";
 import { AUDIENCES_MODULE } from "../members/audience";
-import { AUDIENCE_FREE_SHIPPING_MIGRATION, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION, parseShippingSettings } from "../commerce/shipping";
-import { migrated } from "../db/migration-state";
+import { parseShippingSettings } from "../commerce/shipping";
 
 /** 決済まわりのクライアント。ストアフロント（同梱テーマのレジ）とヘッドレス API で共通 */
 function stripeFor(c: Ctx): StripeClient | null {
@@ -36,9 +35,8 @@ export function privilegedFor(c: Ctx): PrivilegedDb | null {
 export function placeOrderDeps(c: Ctx, setup: PaymentSetup): PlaceOrderDeps | null {
   const privileged = privilegedFor(c);
   if (!privileged) return null;
-  const url = c.get("adapters").config.get("SUPABASE_URL") ?? "";
   const secret = c.get("sessionSecret");
-  return { privileged, stripe: stripeFor(c), komoju: komojuFor(c), amazonPay: setup.amazonPay && secret ? { secret } : null, setup, migrationState: migrationStateFor(c, url) };
+  return { privileged, stripe: stripeFor(c), komoju: komojuFor(c), amazonPay: setup.amazonPay && secret ? { secret } : null, setup };
 }
 
 /** Amazon Pay のクライアント（中継ページ・戻り・IPN）。設定が足りなければ null */
@@ -58,24 +56,13 @@ export function memberFreeOverSource(c: Ctx, shop: PublicShop, member: { id: str
   const who = { id: member.id, epoch: member.epoch, sid: member.sid };
   const privileged = privilegedFor(c);
   if (!privileged) return undefined;
-  const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
   let once: Promise<number | { over: number; excludeSale: boolean }[] | null> | null = null;
   return () =>
-    (once ??= (async () => {
-      if (!state || !(await migrated(state, AUDIENCE_FREE_SHIPPING_MIGRATION))) return null;
-      // 0183 から: 決まりごとの金額とセール商品を含まない印。前は いちばん低い金額だけ
-      if (await migrated(state, FREE_SHIPPING_EXCLUDE_SALE_MIGRATION)) {
-        return privileged.memberFreeShipping(shop.id, who).catch((e: unknown) => {
-          console.warn(`member_free_shipping failed (shop ${shop.id}): ${e instanceof Error ? e.name : "error"}`);
-          return null;
-        });
-      }
-      return privileged.memberFreeShippingOver(shop.id, who).catch((e: unknown) => {
-        // 会員の判定ができないときは送料がかかる側（個人情報は出さない）
-        console.warn(`member_free_shipping_over failed (shop ${shop.id}): ${e instanceof Error ? e.name : "error"}`);
-        return null;
-      });
-    })());
+    (once ??= privileged.memberFreeShipping(shop.id, who).catch((e: unknown) => {
+      // 会員の判定ができないときは送料がかかる側（個人情報は出さない）
+      console.warn(`member_free_shipping failed (shop ${shop.id}): ${e instanceof Error ? e.name : "error"}`);
+      return null;
+    }));
 }
 
 /**
@@ -91,11 +78,9 @@ export function couponSource(c: Ctx, shop: PublicShop): CouponSource | null {
   };
 }
 
-/** お支払いに戻る・取りやめる（0180、src/commerce/payment-resume.ts）。0180 の前・設定が足りなければ null */
+/** お支払いに戻る・取りやめる（0180、src/commerce/payment-resume.ts）。設定が足りなければ null */
 export async function resumeDepsFor(c: Ctx): Promise<ResumeDeps | null> {
   const privileged = privilegedFor(c);
   if (!privileged) return null;
-  const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!state || !(await migrated(state, PAYMENT_RESUME_MIGRATION))) return null;
   return { privileged, komoju: komojuFor(c) };
 }

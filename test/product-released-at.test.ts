@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, MemoryStorage, appWith } from "./helpers";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
-import { RELEASED_AT_MIGRATION } from "../src/products/fields";
 import { productFromDetail, productFromSummary } from "../src/themes/liquid/objects";
 
 /** 商品の発売日（0146）。並びと形の本物の検査は test/db/product-released-at.test.ts */
@@ -35,26 +34,12 @@ describe("管理画面", () => {
     await admin.post(url, { name: "T", slug: "tee", released_present: "1", released_at: "", released_orig: "2019-04-01T10:00", published: "on" });
     expect(s.product["released_at"]).toBeNull();
   });
-
-  it("0146 が当たるまでは欄を出さず、列に触れない", async () => {
-    const s = await setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== RELEASED_AT_MIGRATION);
-    const admin = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
-    const url = `/admin/shops/${s.shop.id}/products/${s.product.id}`;
-    expect(await (await admin.get(url)).text()).not.toContain('name="released_at"');
-    await admin.post(url, { name: "T2", slug: "tee", published: "on" });
-    expect("released_at" in s.product).toBe(false);
-  });
 });
 
 describe("AI 用 API", () => {
-  it("0146 が当たるまでは released_at を 409 migration_required で断る（黙って捨てない）", async () => {
+  it("released_at を書ける", async () => {
     const s = await setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== RELEASED_AT_MIGRATION);
-    const r = await s.rest("PATCH", `/products/${s.product.id}`, { released_at: "2019-04-01T10:00:00+09:00" });
-    expect(r.status).toBe(409);
-    expect(await r.json()).toMatchObject({ error: { code: "migration_required" } });
-    expect((await s.rest("PATCH", `/products/${s.product.id}`, { name: "T2" })).status).toBe(200);
+    expect((await s.rest("PATCH", `/products/${s.product.id}`, { released_at: "2019-04-01T10:00:00+09:00" })).status).toBe(200);
   });
 });
 

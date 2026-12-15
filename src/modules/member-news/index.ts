@@ -3,10 +3,9 @@
  * Banto は置かれたお知らせを出して既読を覚えるだけ。だれに・いつ置くかは決めない（自動で作るお知らせは持たない）。
  * 書き手は管理画面（全員向け）と AI 用 API（member_news:write）。読むのは本人（会員ページ・Liquid の customer.news・ヘッドレス）
  */
-import { moduleEnabled, MEMBER_NEWS_MIGRATION } from "../registry";
+import { moduleEnabled } from "../registry";
 
 export const MEMBER_NEWS_MODULE = "member_news";
-export { MEMBER_NEWS_MIGRATION };
 
 /** 本人に見えるお知らせ（新しい順、50 件まで） */
 export interface MemberNewsItem {

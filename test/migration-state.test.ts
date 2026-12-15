@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 import { APPLIED_MIGRATIONS_CACHE_KEY, BASELINE_MIGRATION, forgetAppliedMigrations, migrated } from "../src/db/migration-state";
 import { createDbClient } from "../src/db/client";
-import { StorefrontData } from "../src/storefront/data";
 import { FakeSupabase } from "./fake-supabase";
 import { memoryAdapters } from "./helpers";
 
@@ -13,8 +12,8 @@ function deps(applied: string[]) {
 }
 
 describe("新しい機能を出すかどうか（migrated）", () => {
-  it("土台（v0.13.0 の前提 = v0.12 系のセットアップで当たる 0141 まで）は同梱のマイグレーションのひとつ", () => {
-    expect(BASELINE_MIGRATION).toBe("0141_inventory_low_manual");
+  it("土台（v0.14.0 の前提 = v0.13 系のセットアップで当たる 0194 まで）は同梱のマイグレーションのひとつ", () => {
+    expect(BASELINE_MIGRATION).toBe("0194_line_member_prefs");
     expect(BUNDLED_MIGRATIONS).toContain(BASELINE_MIGRATION);
   });
 
@@ -36,10 +35,4 @@ describe("新しい機能を出すかどうか（migrated）", () => {
     expect(await migrated(d, "9999_future")).toBe(true);
   });
 
-  it("お客様の画面のデータ取得（StorefrontData）は、並べて判定しても適用済みの一覧を 1 回だけ引く", async () => {
-    const { sb, deps: d } = deps([...BUNDLED_MIGRATIONS]);
-    const sf = new StorefrontData(d.db, d.cache);
-    expect(await Promise.all([sf.migratedTo("0062_legal_links"), sf.migratedTo("0065_sku_option_axes"), sf.migratedTo("9999_future"), sf.migratedTo("0058_product_listing")])).toEqual([true, true, false, true]);
-    expect(sb.calls.filter((x) => x.includes("banto_setup_state"))).toHaveLength(1);
-  });
 });

@@ -13,8 +13,7 @@ import { can } from "../../routes/admin/access";
 import { loadShop } from "../../routes/admin/shops";
 import { categoryOptions, loadCategories } from "../../routes/admin/categories";
 import { normalizeTags } from "../../products/tags";
-import { COUPON_COD_MIGRATION, normalizeCode, type CouponConditions } from "../../commerce/discounts";
-import { migrated } from "../../db/migration-state";
+import { normalizeCode, type CouponConditions } from "../../commerce/discounts";
 import { moduleEnabled } from "../registry";
 import { customerFields, type CustomerField } from "../../customers/fields";
 import { membersEnabled } from "../../routes/storefront/members";
@@ -198,7 +197,7 @@ async function formContext(c: AdminContext, shop: ShopRow, need: { ids?: string[
     values.length === 0 ? Promise.resolve([]) : db.from<ProductRow>("products").select("id,slug,name", { eq: { shop_id: shop.id }, in: { [col]: [...new Set(values)].slice(0, 400) } });
   const [categories, byId, bySlug] = await Promise.all([loadCategories(db, shop.id), pick("id", need.ids ?? []), pick("slug", need.slugs ?? [])]);
   const products = [...new Map([...byId, ...bySlug].map((p) => [p.id, p])).values()];
-  const codChoice = moduleEnabled(shop.settings, "cod") && (await migrated({ db, cache: c.get("adapters").cache }, COUPON_COD_MIGRATION));
+  const codChoice = moduleEnabled(shop.settings, "cod");
   return { shop, codChoice, categories, products, base: `/admin/shops/${shop.id}/modules/coupons` };
 }
 

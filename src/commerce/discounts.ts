@@ -174,10 +174,8 @@ export interface DiscountResult {
 }
 
 /** 支払い方法の条件の値の形 */
-/** 0158 から代金引換 `cod` も（DB の banto_api_coupon_apply が当てる前は受けない） */
+/** 代金引換 `cod` は 0158 から */
 export const PAYMENT_METHOD_RE = /^(stripe|komoju|komoju:[a-z_]{1,40}|amazon_pay|cod)$/;
-/** クーポンの支払い方法の条件に cod を入れられる版 */
-export const COUPON_COD_MIGRATION = "0158_coupon_cod";
 
 export const MAX_COUPONS = 5;
 export const COUPON_CODE_RE = /^[A-Z0-9][A-Z0-9_-]{0,31}$/;

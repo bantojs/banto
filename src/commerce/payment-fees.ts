@@ -10,9 +10,6 @@
 
 import { t, tf } from "../i18n";
 
-/** 0170 を当てるまで管理画面の手数料の画面を出さない（お客様の画面は公開の settings に payment_fees が無いので今までどおり） */
-export const PAYMENT_FEES_MIGRATION = "0170_payment_fees";
-
 export const FEE_MAX = 100_000;
 export const FEE_UPTO_MAX = 10_000_000;
 export const FEE_MAX_TIERS = 10;

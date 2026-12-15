@@ -5208,7 +5208,8 @@ export class FakeSupabase {
       const items = res["items"] as { qty: number; unit_price_jpy: number }[];
       const base = Math.max(0, items.reduce((n, it) => n + it.qty * it.unit_price_jpy, 0) + Number(res["shipping_jpy"] ?? 0) - Number(res["discount_jpy"] ?? 0));
       const settings = (this.tables.shops.find((x) => x["id"] === res["shop_id"])?.["settings"] ?? {}) as Row;
-      const want = komojuFee(settings, method.slice(7), base);
+      // 0195: 0 円の注文は手数料も 0
+      const want = base === 0 ? 0 : komojuFee(settings, method.slice(7), base);
       if (want === null || want !== Number(res["fee_jpy"] ?? 0)) return json({ code: "P0001", message: "amount_mismatch" }, 400);
       res["fee_checked"] = true;
       return json(want);

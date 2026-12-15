@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { ADDRESS, Browser, appWith, externalHosts, memberLogin, memberMail, quoteFrom } from "./helpers";
-import { MEMBER_ADDRESS_MIGRATION } from "../src/commerce/checkout";
 
 /** 会員の注文のお届け先を既定の住所に写す（0159）。DB の判定は test/db/member-address-from-order.test.ts */
 afterEach(() => externalHosts.clear());
@@ -67,18 +66,13 @@ describe("会員の住所の保存（0159）", () => {
     expect(member.default_address).toMatchObject({ line1: "新しい番地 1-2-3" });
   });
 
-  it("ゲストには出さない。0159 を当てる前の DB にも出さない", async () => {
-    const { sb, sku, mail } = setup();
+  it("ゲストには出さない", async () => {
+    const { sb, sku } = setup();
     const guest = new Browser(appWith(sb, { RESEND_API_KEY: "re_test" }));
     await guest.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
     const page = await (await guest.post("/my-shop/checkout", { provider: "cod" })).text();
     expect(page).not.toContain("会員情報に保存");
     // ゲストが save_address を送っても、確認の画面に持ち回らない
     expect(await (await guest.post("/my-shop/checkout/cod", { ...ADDRESS, save_address: "1" })).text()).not.toContain('name="save_address"');
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== MEMBER_ADDRESS_MIGRATION);
-    const old = new Browser(appWith(sb, { RESEND_API_KEY: "re_test" }));
-    await memberLogin(old, mail, "/my-shop", "member@example.com");
-    await old.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
-    expect(await (await old.post("/my-shop/checkout", { provider: "cod" })).text()).not.toContain("会員情報に保存");
   });
 });

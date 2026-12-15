@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { FakeStripe } from "./fake-stripe";
 import { ADDRESS, BASE, Browser, WEBHOOK_SECRET, appWith, quoteFrom } from "./helpers";
-import { ga4Params } from "../src/modules/ga4/ga4";
+import { ga4Params, ga4Tags } from "../src/modules/ga4/ga4";
 
 /** 同梱モジュール ga4 の EC のイベント（docs/ga4.md） */
 function setup() {
@@ -32,6 +32,24 @@ describe("ga4Params（src/modules/ga4/ga4.ts）", () => {
     expect(p).toEqual({ currency: "JPY", value: 5500, transaction_id: "1001", shipping: 800, tax: 527, coupon: "A", items: [{ item_id: "X", item_name: "x", price: 2750, discount: 250, quantity: 2 }] });
     // 一覧は currency・value を付けず、位置（index）と一覧の名前
     expect(ga4Params({ type: "list_view", value_jpy: 0, list: { id: "all", name: "all" }, items: [{ sku: "", name: "a", price: 1 }] })).toEqual({ item_list_id: "all", item_list_name: "all", items: [{ item_name: "a", price: 1, index: 0 }] });
+  });
+});
+
+describe("GA4 に渡す URL（0195）", () => {
+  it("Banto が URL に載せる券（s・t・c・token・preview_token・cart など）を page_location・page_referrer から外し、utm などは残す", () => {
+    const inline = ga4Tags("G-TEST1234", []).find((t) => t.kind === "inline-script");
+    const code = inline && "code" in inline ? inline.code : "";
+    expect(code).toContain("page_location:bantoScrub(location.href)");
+    expect(code).toContain("page_referrer:document.referrer?bantoScrub(document.referrer):undefined");
+    const fn = /function bantoScrub\(h\)\{.*?return ""\}\}/.exec(code)?.[0];
+    expect(fn).toBeTruthy();
+    const scrub = new Function(`${fn!}; return bantoScrub;`)() as (h: string) => string;
+    expect(scrub("https://shop.example/checkout/done?s=SECRET&utm_source=x")).toBe("https://shop.example/checkout/done?utm_source=x");
+    expect(scrub("https://shop.example/inquiries/open?t=T1")).toBe("https://shop.example/inquiries/open");
+    expect(scrub("https://shop.example/account/login?c=C&t=T&token=X&gclid=G")).toBe("https://shop.example/account/login?gclid=G");
+    expect(scrub("https://shop.example/?preview_theme=V&preview_token=P&utm_source=x")).toBe("https://shop.example/?preview_theme=V&utm_source=x");
+    expect(scrub("https://shop.example/a/cart/load?cart=K")).toBe("https://shop.example/a/cart/load");
+    expect(scrub("")).toBe("");
   });
 });
 

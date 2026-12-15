@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { FakeStripe } from "./fake-stripe";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 import { ADDRESS, BASE, Browser, WEBHOOK_SECRET, appWith, checkout, externalHosts, memberMail, quoteFrom } from "./helpers";
 
 /**
  * 0029_reservation_limits の Worker 側（2026-10-18 のコード監査のH2 / M7 / M10）。
  * DB の判定そのものは test/db/reservation-limits.test.ts。ここは Worker が材料を渡し、結果を正しく扱うことを確かめる。
  */
-function setup(settings: Record<string, unknown> = {}, connected = true, vars: Record<string, string> = {}, applied?: string[]) {
-  const sb = new FakeSupabase(applied ? { appliedMigrations: applied } : {});
+function setup(settings: Record<string, unknown> = {}, connected = true, vars: Record<string, string> = {}) {
+  const sb = new FakeSupabase();
   const stripe = new FakeStripe();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, { slug: "my-shop", name: "S", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c", stripe_account_id: connected ? "acct_connected" : null, settings });
@@ -133,7 +132,7 @@ describe("Webhook の照合（0029）", () => {
     expect(sb.tables.orders).toHaveLength(1);
   });
 
-  // recorded: 決済ページを作ったアカウントが予約に残っている（0189）/ 残っていない（0189 の前に作った予約）
+  // recorded: 決済ページを作ったアカウントが予約に残っている（0189）/ 残っていない（記録の無い予約）
   it.each([true, false])("Stripe Connect: 確定の後に記録できず、接続先を変えてから再送が届いても、その支払いで確定した注文は返金しない（予約にアカウント: %s）", async (recorded) => {
     const { sb, stripe, sku, app, b } = setup();
     await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
@@ -193,18 +192,6 @@ describe("Webhook の照合（0029）", () => {
     expect(await wh.json()).toMatchObject({ ignored: "wrong_account", refunded: true });
     expect(sb.tables.orders).toHaveLength(0);
     expect(stripe.refunds).toEqual([{ account: "acct_connected", payment_intent: "pi_forged_1", idempotencyKey: `refund-${forged.id}` }]);
-  });
-
-  it("Stripe Connect（0189）: 0189 の前の DB では予約に残さず、Webhook も引かずに今までどおりの判定", async () => {
-    const { sb, stripe, sku, app, b } = setup({}, true, {}, BUNDLED_MIGRATIONS.filter((v) => v !== "0189_stripe_reservation_account"));
-    await b.post("/my-shop/cart/add", { sku_id: sku.id, qty: "1" });
-    await checkout(b, "/my-shop");
-    expect(sb.tables.reservations[0]!["stripe_session"]).toBeUndefined();
-    sb.tables.shops[0]!["stripe_account_id"] = "acct_new";
-    const [sessionId] = [...stripe.sessions.keys()];
-    const wh = await stripe.deliver(app, BASE, { ...stripe.event(sessionId!, "checkout.session.completed"), account: "acct_connected" }, WEBHOOK_SECRET);
-    expect(await wh.json()).toMatchObject({ ignored: "wrong_account", refunded: true });
-    expect(sb.calls.some((x) => x.includes("reservation_set_stripe_session") || x.includes("reservation_stripe_session"))).toBe(false);
   });
 
   it("Stripe Connect: このショップの予約ではない支払い（同じアカウントでほかのソフトが作った Checkout など）は返金しない", async () => {

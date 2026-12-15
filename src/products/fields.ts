@@ -9,16 +9,6 @@ export type FieldType = "text" | "textarea" | "number" | "url" | "select" | "ima
 export const FIELD_TYPES: readonly FieldType[] = ["text", "textarea", "number", "url", "select", "image"];
 /** WooCommerce のメタ（洗濯表示のフラグ・サイズ寸法など）を受け止められる数。管理画面の商品フォームが長くなるので、まとめ方は今後の課題 */
 export const MAX_FIELDS = 150;
-/** 項目の定義を AI 用 API で読み書きする（0145、docs/ai-access.md §19）。当たるまで口を出さない */
-export const FIELD_DEFS_MIGRATION = "0145_api_field_definitions";
-/** 商品の発売日（0146、products.released_at）。当たるまで欄を出さない・受け付けない */
-export const RELEASED_AT_MIGRATION = "0146_product_released_at";
-/** 発売日の前は買えない（Coming Soon）と商品の公開日（0148、publish_at・publish_scheduled_products） */
-export const SALE_DATES_MIGRATION = "0148_product_sale_dates";
-/** 店頭のみ（ネットでは買えない）商品の印（0149、products.store_only） */
-export const STORE_ONLY_MIGRATION = "0149_product_store_only";
-/** 検索用のキーワード（products.search_keywords、0163） */
-export const SEARCH_KEYWORDS_MIGRATION = "0163_product_search_keywords";
 /** 検索用のキーワードの長さの上限（文字。DB の制約と同じ） */
 export const SEARCH_KEYWORDS_MAX = 200;
 

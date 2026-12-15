@@ -15,9 +15,8 @@ import { ipHash, subjectHash } from "../members/auth";
 import { PREFECTURES, describeShipping, freeShippingProgress, freeShippingTarget, isPrefecture, nonSaleSubtotal, parseShippingSettings, postalDigits, remoteAreaFor, shippingQuote, shopFreeTargets, taxRate, type FreeBases, type FreeTarget, type ShippingFreeReason } from "./shipping";
 import type { AddressFormValues, CartLine } from "../themes/types";
 import { PrivilegedRpcError, type PrivilegedDb, type ReserveLimits } from "../db/privileged";
-import { migrated, type MigrationStateDeps } from "../db/migration-state";
-import { STRIPE_RESERVATION_ACCOUNT_MIGRATION, StripeError, type StripeClient } from "../payments/stripe";
-import { KomojuError, PAYMENT_RESUME_MIGRATION, parsePaymentTypes, reservationSeconds, type createKomojuClient } from "../plugins/komoju";
+import { StripeError, type StripeClient } from "../payments/stripe";
+import { KomojuError, parsePaymentTypes, reservationSeconds, type createKomojuClient } from "../plugins/komoju";
 import { amazonPayConfigured } from "../plugins/amazon_pay";
 import { AMAZON_PAY_URL_MAX, sealAmazonPayTicket } from "../payments/amazon-pay";
 import { t, tf, type MessageKey } from "../i18n";
@@ -804,23 +803,16 @@ export interface PlaceOrderDeps {
   /** Amazon Pay の中継ページの券に署名する秘密（サイトの秘密）。Amazon Pay を使わないなら null */
   amazonPay?: { secret: string } | null;
   setup: PaymentSetup;
-  /** 会員限定の商品を予約のときに DB でも確かめる（reserve_stock の p_customer_id）のは 0129 が当たってから。null なら渡さない */
-  migrationState?: MigrationStateDeps | null;
 }
 
-/** 注文は会員だけ（0165、ショップの設定 checkout_members_only）。DB の reserve_stock も会員でない予約を断る */
-export const CHECKOUT_MEMBERS_ONLY_MIGRATION = "0165_checkout_members_only";
-
 /**
+ * 注文は会員だけ（0165、ショップの設定 checkout_members_only）。DB の reserve_stock も会員でない予約を断る。
  * 購入手続きにログイン（会員）が要るショップか。会員機能が ON で checkout_members_only が true のとき（DB の banto_checkout_members_only と同じ）。
  * 会員の登録はログインのときにその場で作るので、「会員登録が必須」と同じ
  */
 export function checkoutMembersOnly(settings: Record<string, unknown> | null | undefined): boolean {
   return settings?.["members_enabled"] === true && settings?.["checkout_members_only"] === true;
 }
-
-/** 会員の注文のお届け先を既定の住所に写す（0159）。レジの「保存します」「次回も使う」は当ててから出す */
-export const MEMBER_ADDRESS_MIGRATION = "0159_member_address_from_order";
 
 export interface PlaceOrderInput {
   shop: PublicShop;
@@ -1004,7 +996,7 @@ export async function placeOrder(deps: PlaceOrderDeps, input: PlaceOrderInput): 
       // 決済ページとそれを作ったアカウントを予約に残す（0189）。接続先を変えた直後に届いた前のアカウントの通知でも、
       // Banto が作ったこの決済ページの通知ならふつうの確定の道を通すため（src/routes/webhooks/stripe.ts）。お客様を決済ページへ
       // 送る前に残す。残せなくても支払いは進める（今までの判定に戻るだけ）
-      if (account && deps.migrationState && (await migrated(deps.migrationState, STRIPE_RESERVATION_ACCOUNT_MIGRATION))) {
+      if (account) {
         await deps.privileged
           .reservationSetStripeSession(reservationId, shop.id, account, session.id)
           .catch((e) => console.error("[banto] checkout: could not keep the stripe session on the reservation:", e instanceof Error ? e.message : e));
@@ -1048,11 +1040,9 @@ export async function placeOrder(deps: PlaceOrderDeps, input: PlaceOrderInput): 
       expiresInSeconds: reservationSeconds(deps.setup.komoju?.settings ?? {}),
     });
     // お支払いに戻れるように、決済ページの ID と種類を予約に残す（0180、src/commerce/payment-resume.ts）。残せなくても支払いは進める
-    if (deps.migrationState && (await migrated(deps.migrationState, PAYMENT_RESUME_MIGRATION))) {
-      await deps.privileged
-        .reservationSetPaymentSession(reservationId, shop.id, { provider: "komoju", id: session.id, ...(paymentTypes.length > 0 ? { types: paymentTypes } : {}) }, null)
-        .catch((e) => console.error("[banto] checkout: could not keep the komoju session on the reservation:", e instanceof Error ? e.message : e));
-    }
+    await deps.privileged
+      .reservationSetPaymentSession(reservationId, shop.id, { provider: "komoju", id: session.id, ...(paymentTypes.length > 0 ? { types: paymentTypes } : {}) }, null)
+      .catch((e) => console.error("[banto] checkout: could not keep the komoju session on the reservation:", e instanceof Error ? e.message : e));
     return { ok: true, url: session.session_url, reservationId };
   } catch (e) {
     // 決済ページを出せなければ予約を即座に戻す（Cron を待たない）。理由はログに残す（Cloudflare の Workers ログで見える）

@@ -8,12 +8,7 @@
  * 値はすべてプレーンテキスト（メールも LINE も HTML ではない）。値の中の {{…}} はもう一度は置き換えず、値の中の改行・空行もそのまま
  */
 
-export const NOTICE_TEXTS_MIGRATION = "0154_notice_texts";
-
 export const NOTICE_KINDS = ["order_paid", "order_shipped", "tryon_requested", "tryon_ready", "tryon_reminder", "tryon_extended", "tryon_cancelled", "payment_reminder"] as const;
-
-/** お支払いのお願い（0181）。当てるまで画面に出さない */
-export const PAYMENT_REMINDER_MIGRATION = "0181_payment_reminder";
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export type NoticeChannel = "mail" | "line";
 
@@ -28,18 +23,11 @@ export interface NoticeSpec {
 const ORDER_MAIL_SUBJECT = ["shop_name", "customer_name", "number", "total"];
 const TRYON_MAIL_SUBJECT = ["shop_name", "customer_name", "number", "store_name"];
 
-/** LINE の注文の知らせのリンク（{{order_link}}・{{tracking}}）。0179 から */
-export const LINE_NOTICE_LINKS_MIGRATION = "0179_line_notice_links";
-
-/**
- * DB の banto_notice_spec と同じ。lineLinks は 0179 を当てたか（当てる前の DB は LINE の注文の知らせでリンクの差し込みを断るので、
- * 管理画面は当てるまで出さない。送るときの確かめ直しは既定の true のまま: 当てる前の DB にはリンク入りの文面が保存されていない）
- */
-export function noticeSpec(kind: NoticeKind, channel: NoticeChannel, lineLinks = true): NoticeSpec {
+/** DB の banto_notice_spec と同じ。LINE の注文の知らせはリンク（{{order_link}}・{{tracking}}、0179）も差し込める */
+export function noticeSpec(kind: NoticeKind, channel: NoticeChannel): NoticeSpec {
   const shipped = kind === "order_shipped";
   if (kind === "order_paid" || shipped) {
     if (channel === "line") {
-      if (!lineLinks) return { bodyAllowed: ["shop_name", "number", "total"], bodyRequired: ["number"], once: [] };
       return { bodyAllowed: ["shop_name", "number", "total", ...(shipped ? ["tracking"] : []), "order_link"], bodyRequired: ["number"], once: shipped ? ["tracking"] : [] };
     }
     return {
@@ -106,8 +94,8 @@ function tagsCheck(text: string, allowed: readonly string[], required: readonly 
 export const normalizeNoticeBody = (s: string): string => s.replace(/\r\n?/g, "\n").replace(/^[ \t\n]+|[ \t\n]+$/g, "");
 
 /** 決まりに合うか（保存の前の画面と、送る前の確かめ直し）。合えば null */
-export function checkNoticeText(kind: NoticeKind, channel: NoticeChannel, subject: string | null, body: string, lineLinks = true): NoticeTextError | null {
-  const spec = noticeSpec(kind, channel, lineLinks);
+export function checkNoticeText(kind: NoticeKind, channel: NoticeChannel, subject: string | null, body: string): NoticeTextError | null {
+  const spec = noticeSpec(kind, channel);
   const b = normalizeNoticeBody(body);
   if (b === "") return { code: "body_empty" };
   // NUL は PostgreSQL の text に入らない（保存で落ちる前に理由を出す）
@@ -216,10 +204,9 @@ export const DEFAULT_NOTICE_TEXTS: Record<NoticeKind, { mail: { subject: string;
   },
 };
 
-/** LINE の既定の文面。0179 を当てる前の DB にはリンクの行の無い文面を出す（そのまま保存しても DB が断らないように） */
-export function defaultLineText(kind: NoticeKind, lineLinks = true): string {
-  const text = DEFAULT_NOTICE_TEXTS[kind].line;
-  return lineLinks ? text : text.replace(/\n\n\{\{(?:tracking|order_link)\}\}/g, "");
+/** LINE の既定の文面 */
+export function defaultLineText(kind: NoticeKind): string {
+  return DEFAULT_NOTICE_TEXTS[kind].line;
 }
 
 /** 直した文面を使えるか（行があって、今の決まりに合う）。使えなければ既定 */

@@ -17,17 +17,13 @@ import { setLocale } from "../i18n";
 import { setTimeZone } from "../i18n/time";
 import { registerFeedJob } from "../modules/product-feed/job";
 import { registerImageImportJob } from "../modules/woo-import/job";
-import { TRYON_REMINDER_MIGRATION, hourHere, todayHere } from "../modules/store-tryon";
-import { SALE_DATES_MIGRATION } from "../products/fields";
+import { hourHere, todayHere } from "../modules/store-tryon";
 import { auditKeepDays } from "../audit";
 import { checkLegalLinks } from "../storefront/legal-links";
 import { PAGES_TRASH_DAYS } from "../pages";
 import { fetchManifest } from "../hooks/manifest";
 import { CRON_LIMIT_HEARTBEAT, SubrequestBudget } from "./budget";
-import { PAYMENT_REMINDER_MIGRATION } from "../notices/templates";
 
-/** Cron の通信の予算と、取り出したまま終わらなかった配信の打ち切り（0160）。当てる前の DB では予算で絞らない */
-export const CRON_RESILIENCE_MIGRATION = "0160_cron_resilience";
 /** 外へ取りに行くジョブ（法務のリンク・マニフェスト・商品フィード）が残しておく回数（後の画像の取り込み・hooks の配信・ハートビートの分） */
 const LATER_RESERVE = 15;
 /** 法務のリンクの確かめ 1 ショップの最大（3 種類 × リダイレクト 3 回 + 期限の読み取りと記録） */
@@ -74,14 +70,12 @@ export function registerJobs(adapters: Adapters, deps: { fetch?: typeof fetch } 
   setLocale(cfg.get("BANTO_LOCALE")); // メールプラグイン等の文言用（リクエスト外で動くため）
   setTimeZone(cfg.get("BANTO_TIMEZONE"));
 
-  // 最初に: この回の数え直しと、上限（サイトの設定 workers_plan。0160 を当てる前の DB では絞らない）。前の回に通信の上限に当たっていたら印を書く
+  // 最初に: この回の数え直しと、上限（サイトの設定 workers_plan）。前の回に通信の上限に当たっていたら印を書く
   adapters.scheduler.register("cron_start", async () => {
     const limits = adapters.cronSubrequestLimits;
     budget.start(null);
     if (!limits) return;
     budget.setFloor(limits.free);
-    const applied = await db.appliedMigrations();
-    if (!applied.includes(CRON_RESILIENCE_MIGRATION)) return;
     const plan = (await db.cronSettings()).workers_plan;
     budget.setPlanLimit(plan === "paid" ? limits.paid : limits.free);
     if (budget.takePendingNotice()) await db.recordHeartbeat(CRON_LIMIT_HEARTBEAT);
@@ -100,9 +94,8 @@ export function registerJobs(adapters: Adapters, deps: { fetch?: typeof fetch } 
     await db.pruneAuditLog(auditKeepDays(cfg.get("AUDIT_LOG_KEEP_DAYS")));
   });
 
-  // 商品の予約公開（0148）: 公開日を過ぎた非公開の商品を公開する。当てる前の DB では何もしない（関数が無いまま呼んで Cron を止めない）
+  // 商品の予約公開（0148）: 公開日を過ぎた非公開の商品を公開する
   adapters.scheduler.register("publish_scheduled_products", async () => {
-    if (!(await db.appliedMigrations()).includes(SALE_DATES_MIGRATION)) return;
     await db.publishScheduledProducts();
   });
 
@@ -125,8 +118,8 @@ export function registerJobs(adapters: Adapters, deps: { fetch?: typeof fetch } 
     const days = raw && /^\d+$/.test(raw) ? Number(raw) : DEFAULT_MASK_AFTER_DAYS;
     await db.tryonExpire(todayHere());
     await db.maskTryonRequests(days);
-    // 来店期限の前日のお知らせ（0152。当てる前の DB では何もしない）。個人情報のマスキングの後に（失敗してもマスキングを止めない）
-    if ((await db.appliedMigrations()).includes(TRYON_REMINDER_MIGRATION)) await db.tryonRemind(todayHere(), hourHere());
+    // 来店期限の前日のお知らせ（0152）。個人情報のマスキングの後に（失敗してもマスキングを止めない）
+    await db.tryonRemind(todayHere(), hourHere());
   });
 
   // お問い合わせ（0061）: 完了から MASK_ORDERS_AFTER_DAYS 日の連絡先と本文を消す・未確認のまま 30 日のものを消す
@@ -169,9 +162,8 @@ export function registerJobs(adapters: Adapters, deps: { fetch?: typeof fetch } 
   registerImageImportJob(counted, db, doFetch, () => budget.allowance(IMAGE_IMPORT_COST, IMAGE_IMPORT_RESERVE, Number.MAX_SAFE_INTEGER));
 
   // お支払いのお願い（0181）: 24 時間たった未払いの KOMOJU の予約に checkout.payment_pending を積む（送るのは同じ回の hooks の配信）。
-  // 送るかはショップの設定 payment_reminder（DB が見る）。当てる前の DB では何もしない
+  // 送るかはショップの設定 payment_reminder（DB が見る）
   adapters.scheduler.register("payment_reminders", async () => {
-    if (!(await db.appliedMigrations()).includes(PAYMENT_REMINDER_MIGRATION)) return;
     await db.enqueuePaymentReminders(50);
   });
 

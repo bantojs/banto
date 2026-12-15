@@ -199,7 +199,7 @@ describe("商品フィードのモジュール（product_feed）", () => {
     expect((await admin.get(`/admin/shops/${shop.id}/modules/product-feed`)).status).toBe(404);
   });
 
-  it("発売前の商品（0148）は在庫があっても out_of_stock。0148 を当てる前は在庫のとおり", () => {
+  it("発売前の商品（0148）は在庫があっても out_of_stock", () => {
     const cat: FeedCatalog = {
       products: [product({ released_at: "2999-01-01T00:00:00Z" })],
       skus: [sku({})],
@@ -207,7 +207,6 @@ describe("商品フィードのモジュール（product_feed）", () => {
       images: [{ id: "i1", shop_id: "s", product_id: "p1", storage_key: "a.webp", thumb_key: null, width: null, height: null, sort_order: 0, created_at: now }],
       categories: [],
     };
-    expect(buildFeed({ ...cat, saleDates: true }, target).items[0]!.availability).toBe("out_of_stock");
-    expect(buildFeed(cat, target).items[0]!.availability).toBe("in_stock");
+    expect(buildFeed(cat, target).items[0]!.availability).toBe("out_of_stock");
   });
 });

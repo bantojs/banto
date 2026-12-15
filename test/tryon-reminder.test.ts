@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, appWith, memoryAdapters } from "./helpers";
 import { registerJobs } from "../src/jobs";
-import { TRYON_REMINDER_MIGRATION, addDays, hourHere, todayHere, tryonSettings } from "../src/modules/store-tryon";
+import { addDays, hourHere, todayHere, tryonSettings } from "../src/modules/store-tryon";
 import { buildTryonMails } from "../src/modules/store-tryon/mail";
 import { tryonLineMessage } from "../src/plugins/line_buyer";
 
@@ -30,7 +30,7 @@ async function runTryonJob(sb: FakeSupabase) {
 const reminders = (sb: FakeSupabase) => sb.tables.hook_deliveries.filter((d) => d["event"] === "tryon.updated" && (d["payload"] as Record<string, unknown>)["reminder"] === true);
 
 describe("Cron（tryon）", () => {
-  it("時刻の設定を過ぎていれば、期限が明日の取り置きに 1 回だけ積む。0152 を当てる前は呼ばない", async () => {
+  it("時刻の設定を過ぎていれば、期限が明日の取り置きに 1 回だけ積む", async () => {
     const on = setup({ reminder_hour: hourHere() });
     await runTryonJob(on.sb);
     await runTryonJob(on.sb);
@@ -39,10 +39,6 @@ describe("Cron（tryon）", () => {
     const away = setup({ reminder_hour: (hourHere() + 12) % 24 });
     await runTryonJob(away.sb);
     expect(reminders(away.sb)).toHaveLength(0);
-    const old = setup({ reminder_hour: hourHere() });
-    old.sb.appliedMigrations = old.sb.appliedMigrations.filter((m) => m !== TRYON_REMINDER_MIGRATION);
-    await runTryonJob(old.sb);
-    expect(reminders(old.sb)).toHaveLength(0);
   });
 });
 
@@ -53,7 +49,7 @@ describe("設定と管理画面", () => {
     expect(tryonSettings({}).reminder_hour).toBeNull();
   });
 
-  it("設定の画面で時刻を選んで保存、空にすると送らない。0152 を当てる前は欄を出さない", async () => {
+  it("設定の画面で時刻を選んで保存、空にすると送らない", async () => {
     const s = setup({});
     const app = appWith(s.sb);
     const admin = await Browser.loggedIn(app, "owner@example.com", "password-123");
@@ -65,10 +61,6 @@ describe("設定と管理画面", () => {
     expect(st()["reminder_hour"]).toBe(18);
     await admin.post(`${base}/settings`, { ...form, reminder_hour: "" });
     expect(st()["reminder_hour"]).toBeNull();
-    const old = setup({});
-    old.sb.appliedMigrations = old.sb.appliedMigrations.filter((m) => m !== TRYON_REMINDER_MIGRATION);
-    const admin2 = await Browser.loggedIn(appWith(old.sb), "owner@example.com", "password-123");
-    expect(await (await admin2.get(`/admin/shops/${old.shop.id}/modules/store-tryon`)).text()).not.toContain('name="reminder_hour"');
   });
 });
 

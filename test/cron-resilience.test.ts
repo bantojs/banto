@@ -3,7 +3,7 @@ import { FakeSupabase } from "./fake-supabase";
 import { BASE, appWith, memoryAdapters, Browser } from "./helpers";
 import { JobRegistry, runScheduledJobs } from "../src/adapters/scheduler";
 import { IntervalScheduler } from "../src/adapters/node/index";
-import { registerJobs, CRON_RESILIENCE_MIGRATION } from "../src/jobs";
+import { registerJobs } from "../src/jobs";
 import { CRON_LIMIT_HEARTBEAT, DELIVERY_COST_MIN, DELIVERY_RESERVE, SubrequestBudget, isSubrequestLimitError, resetLearnedSubrequestLimit } from "../src/jobs/budget";
 
 /** Cron の 1 回の実行: ジョブごとの例外・通信の予算・取り出したまま終わらなかった配信の打ち切り（0160）・ダッシュボードの知らせ */
@@ -190,31 +190,6 @@ describe("Cron のジョブ（src/jobs/index.ts）", () => {
     node.add(80);
     await node.adapters.scheduler.runAll();
     expect(node.posted()).toBe(50);
-  });
-
-  it("0160 を当てる前の DB では予算で絞らない（今までどおり）", async () => {
-    const { sb, adapters, add, posted } = cronSetup({ plan: "free" });
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== CRON_RESILIENCE_MIGRATION);
-    add(80);
-    await adapters.scheduler.runAll();
-    expect(posted()).toBe(50);
-  });
-
-  it("0160 を当てる前の DB では、この isolate で上限を覚えていても絞らず、返す関数（release_hook_deliveries）も呼ばない", async () => {
-    const learn = new SubrequestBudget();
-    learn.start(50);
-    await learn.wrap(async () => {
-      throw new Error("Too many subrequests by single Worker invocation.");
-    })("https://x.invalid/").catch(() => undefined);
-    const { sb, adapters, add, ctl, posted } = cronSetup({ plan: "free" });
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== CRON_RESILIENCE_MIGRATION);
-    ctl.intercept = (u) => {
-      if (u.includes("release_hook_deliveries")) throw new Error("function not found");
-    };
-    add(80);
-    await adapters.scheduler.runAll();
-    expect(posted()).toBe(50);
-    expect(sb.heartbeats.has("cron")).toBe(true);
   });
 
   it("取り出したまま終わらなかった配信（回数が 5 に達した pending）は取り出さずに failed にする（0160）", async () => {

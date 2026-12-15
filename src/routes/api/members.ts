@@ -4,22 +4,19 @@ import type { AppEnv } from "../../app";
 import { createDbClient } from "../../db/client";
 import { SESSION_ABSOLUTE_SECONDS, deviceLabel, ipHash, issueTokens, linkHash, openToken } from "../../members/auth";
 import { startLogin, verifyLogin } from "../../members/login";
-import { EMAIL_CHANGE_MIGRATION, startEmailChange, verifyEmailChange } from "../../members/email-change";
+import { startEmailChange, verifyEmailChange } from "../../members/email-change";
 import { consentCollected, returnOrigins, safeReturnUrl, withQueryParam } from "../../commerce/checkout";
 import { StorefrontData, storefrontCacheTtl, type PublicShop } from "../../storefront/data";
 import { privilegedFor } from "../payment-deps";
 import { enabledProviders, loginDeps, memberAddressFrom, membersEnabled, startOAuth } from "../storefront/members";
 import { isProvider } from "../../modules/social-login/providers";
-import { afterResponse, clientIpFor, migrationStateFor, param, publicBaseUrl, publicJsonBody, type Ctx, originIsSelf } from "../common";
-import { migrated } from "../../db/migration-state";
-import { LINE_MEMBER_PREFS_MIGRATION, NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
+import { afterResponse, clientIpFor, param, publicBaseUrl, publicJsonBody, type Ctx, originIsSelf } from "../common";
 import { audienceAttrsOf } from "../../members/audience";
 import { randomToken } from "../../util/signed";
 import { sendAccountChangeNotice, sendPasswordLoginNotice, sendWithdrawNotice } from "../../members/notice";
 import { memberAccountUrl, shopHome } from "../../storefront/urls";
 import { moduleEnabled } from "../../modules/registry";
-import { MEMBER_CANCELLABLE, TRYON_EXTEND_MIGRATION, TRYON_MODULE, memberExtendLeft, memberExtendable, todayHere, tryonSettings, ymdOrNull } from "../../modules/store-tryon";
-import { storefrontData } from "../storefront/domain";
+import { MEMBER_CANCELLABLE, TRYON_MODULE, memberExtendLeft, memberExtendable, todayHere, tryonSettings, ymdOrNull } from "../../modules/store-tryon";
 import { PrivilegedRpcError, type PrivilegedDb } from "../../db/privileged";
 import { PASSKEY_MODULE } from "../../modules/passkey";
 import { RECEIPT_MODULE, type ReceiptOrder } from "../../modules/receipt/render";
@@ -337,8 +334,6 @@ membersApi.post("/shops/:shop/members/notice-channel", async (c: Ctx) => {
   if (channel !== "all" && channel !== "line" && channel !== "mail") return c.json({ error: "invalid_request", field: "channel" }, 400);
   const db = privilegedFor(c);
   if (!db) return c.json({ error: "not_configured" }, 503);
-  const deps = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!deps || !(await migrated(deps, channel === "mail" ? LINE_MEMBER_PREFS_MIGRATION : NOTICE_CHANNEL_MIGRATION))) return c.json({ error: "migration_required" }, 409);
   const r = await db.memberSetNoticeChannel(s.shop.id, s.member.id, s.member.epoch, channel);
   if (r === "invalid") return c.json({ error: "invalid_member_token" }, 401);
   if (r !== "ok") return c.json({ error: r }, 409);
@@ -353,8 +348,6 @@ membersApi.post("/shops/:shop/members/line-marketing-consent", async (c: Ctx) =>
   if (typeof consent !== "boolean") return c.json({ error: "invalid_request", field: "consent" }, 400);
   const db = privilegedFor(c);
   if (!db) return c.json({ error: "not_configured" }, 503);
-  const deps = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!deps || !(await migrated(deps, LINE_MEMBER_PREFS_MIGRATION))) return c.json({ error: "migration_required" }, 409);
   try {
     const ok = await db.memberSetLineMarketingConsent(s.shop.id, s.member.id, s.member.epoch, consent);
     return ok ? c.json({ ok: true, line_marketing_consent: consent }) : c.json({ error: "invalid_member_token" }, 401);
@@ -525,8 +518,6 @@ membersApi.post("/shops/:shop/members/tryon/:number{[0-9]+}/extend", async (c: C
   if (!moduleEnabled(s.shop.settings, TRYON_MODULE)) return c.json({ error: "tryon_disabled" }, 404);
   const db = privilegedFor(c);
   if (!db) return c.json({ error: "not_configured" }, 503);
-  const sf = storefrontData(c);
-  if (!sf || !(await sf.migratedTo(TRYON_EXTEND_MIGRATION))) return c.json({ error: "migration_required" }, 409);
   if (tryonSettings(s.shop.settings).extend_max < 1) return c.json({ error: "limit" }, 409);
   // 本文の hold_until（一覧で受け取った今の期限、任意）があれば、違うときは 409 changed（送り直しで 2 回延ばさない）
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -588,12 +579,10 @@ membersApi.post("/shops/:shop/members/password", async (c: Ctx) => {
 
 // ---------- メールアドレスの変更（0166、メンテナの決定 2026-11-23） ----------
 // どちらもログインしてから 15 分以内のセッションだけ（過ぎていれば 403 reauth_required。連携側はログインし直させる）
-/** 0166 が当たるまで 409 migration_required。トークンの無い会員・世代の古い会員は bearerMember / DB が断る */
+/** トークンの無い会員・世代の古い会員は bearerMember / DB が断る */
 async function emailChangeScope(c: Ctx): Promise<{ shop: PublicShop; member: ApiMember & { sid: string }; deps: NonNullable<ReturnType<typeof loginDeps>> } | Response> {
   const s = await bearerMember(c);
   if (s instanceof Response) return s;
-  const sf = storefrontData(c);
-  if (!sf || !(await sf.migratedTo(EMAIL_CHANGE_MIGRATION))) return c.json({ error: "migration_required" }, 409);
   const deps = loginDeps(c);
   if (!deps) return c.json({ error: "not_configured" }, 503);
   // セッションの行の無い（0045 より前の）トークンでは変えさせない
