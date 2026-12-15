@@ -170,8 +170,8 @@ describe("ヘッドレス: provider に komoju:<種類>（0170）", () => {
 });
 
 describe("管理画面: KOMOJU の支払い方法ごとの手数料（0170）", () => {
-  it("支払いの設定の画面から入れ、保存・誤り・外す。0170 の前は出さない", async () => {
-    const { sb, shop, app } = setup(null);
+  it("支払いの設定の画面から入れ、保存・誤り・外す", async () => {
+    const { shop, app } = setup(null);
     const admin = await Browser.loggedIn(app, "owner@example.com", "password-123");
     const base = `/admin/shops/${shop.id}/payment-fees`;
     expect(await (await admin.get(`/admin/shops/${shop.id}/settings/payments`)).text()).toContain(`href="${base}"`);
@@ -187,9 +187,5 @@ describe("管理画面: KOMOJU の支払い方法ごとの手数料（0170）", 
     res = await admin.post(base, { rows: "1", type_0: "konbini", fee_jpy_0: "220", remove_0: "on" });
     expect(res.headers.get("location")).toBe(`${base}?flash=saved`);
     expect(shop["settings"] as Record<string, unknown>).not.toHaveProperty("payment_fees");
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== "0170_payment_fees");
-    const fresh = await Browser.loggedIn(appWith(sb), "owner@example.com", "password-123");
-    expect((await fresh.get(base)).status).toBe(404);
-    expect(await (await fresh.get(`/admin/shops/${shop.id}/settings/payments`)).text()).not.toContain(`href="${base}"`);
   });
 });

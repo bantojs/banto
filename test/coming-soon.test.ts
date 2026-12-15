@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, MemoryStorage, appWith, memoryAdapters } from "./helpers";
 import { registerJobs } from "../src/jobs";
-import { SALE_DATES_MIGRATION } from "../src/products/fields";
 import { comingSoon, purchaseBlockOf } from "../src/products/sale";
 import { productFromSummary } from "../src/themes/liquid/objects";
 import { productJsonLd } from "../src/storefront/structured-data";
@@ -70,10 +69,9 @@ describe("ヘッドレス", () => {
 });
 
 describe("テーマ（Liquid）", () => {
-  it("一覧のカードの coming_soon（0148 が当たっているときだけ）", () => {
+  it("一覧のカードの coming_soon", () => {
     const base = { id: "p", slug: "tee", name: "T", tags: [], category_id: null, extra_category_ids: [], brand: null, created_at: past(), updated_at: past() };
-    expect(productFromSummary({ shopPath: "", mediaBaseUrl: "" }, { product: { ...base, released_at: future() }, image: null, minPrice: 1, compareAt: null, saleDates: true }).coming_soon).toBe(true);
-    expect(productFromSummary({ shopPath: "", mediaBaseUrl: "" }, { product: { ...base, released_at: future() }, image: null, minPrice: 1, compareAt: null }).coming_soon).toBe(false);
+    expect(productFromSummary({ shopPath: "", mediaBaseUrl: "" }, { product: { ...base, released_at: future() }, image: null, minPrice: 1, compareAt: null }).coming_soon).toBe(true);
     expect(productFromSummary({ shopPath: "", mediaBaseUrl: "" }, { product: { ...base, released_at: null }, image: null, minPrice: 1, compareAt: null }).coming_soon).toBe(false);
   });
 });
@@ -86,29 +84,11 @@ describe("Cron（公開日）", () => {
     registerJobs(adapters, { fetch: sb.fetch });
     await jobs.get("publish_scheduled_products")!();
   }
-  it("公開日を過ぎた非公開の商品を公開する。0148 を当てる前の DB では何もしない（Cron を止めない）", async () => {
+  it("公開日を過ぎた非公開の商品を公開する", async () => {
     const s = setup(null);
     const p = s.sb.addProduct(s.shop.id, { id: crypto.randomUUID(), slug: "sched", name: "S", published: false, publish_at: "2020-01-01T00:00:00.000Z" });
-    const old = new FakeSupabase();
-    old.appliedMigrations = old.appliedMigrations.filter((m) => m !== SALE_DATES_MIGRATION);
-    const q = old.addProduct(old.addShop(old.addUser("o@example.com", "password-123", { owner: true }).id, { slug: "o", name: "O" }).id, { id: crypto.randomUUID(), slug: "x", name: "X", published: false, publish_at: "2020-01-01T00:00:00.000Z" });
-    await runPublishJob(old);
-    expect(q["published"]).toBe(false);
     await runPublishJob(s.sb);
     expect(p["published"]).toBe(true);
-  });
-});
-
-describe("0148 を当てる前（版のずれ）", () => {
-  it("発売日は並びだけ: 未来の発売日でも発売予定と出さず、カートに入る", async () => {
-    const s = setup(future());
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== SALE_DATES_MIGRATION);
-    const b = new Browser(s.app, BASE);
-    expect(await (await b.get("/my-shop/products/tee")).text()).not.toContain("data-coming-soon");
-    const js = await b.post("/my-shop/cart/add.js", { id: s.sku.id, quantity: "1" });
-    expect(js.status).toBe(200);
-    const list = (await (await s.app.request(`${BASE}/api/shops/my-shop/products`)).json()) as { products: Record<string, unknown>[] };
-    expect(list.products[0]!["coming_soon"]).toBe(false);
   });
 });
 

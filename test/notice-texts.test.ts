@@ -10,7 +10,7 @@ import type { PluginContext } from "../src/plugins/types";
 import type { PrivilegedDb } from "../src/db/privileged";
 import type { ConfigAdapter } from "../src/adapters/types";
 import { buildTryonMails, tryonNoticeKind } from "../src/modules/store-tryon/mail";
-import { DEFAULT_NOTICE_TEXTS, NOTICE_KINDS, NOTICE_TEXTS_MIGRATION, checkNoticeText, defaultLineText, fillNotice, noticeMail, noticeTextErrorOf, staleNoticeTexts } from "../src/notices/templates";
+import { DEFAULT_NOTICE_TEXTS, NOTICE_KINDS, checkNoticeText, fillNotice, noticeMail, noticeTextErrorOf, staleNoticeTexts } from "../src/notices/templates";
 
 /** お知らせの文面（0154）。DB の決まり・権限は test/db/notice-texts.test.ts */
 
@@ -115,10 +115,6 @@ describe("注文のメールと LINE", () => {
     expect(checkNoticeText("order_paid", "line", null, "{{number}} {{tracking}}")).toEqual({ code: "body_unknown_tag", tag: "tracking" });
     expect(checkNoticeText("order_shipped", "line", null, "{{number}} {{tracking}} {{tracking}}")).toEqual({ code: "body_repeated_tag", tag: "tracking" });
     expect(checkNoticeText("order_shipped", "line", null, "{{number}} {{order_details}}")).toEqual({ code: "body_unknown_tag", tag: "order_details" });
-    // 0179 を当てる前の DB: 管理画面はリンクの差し込みを出さず、既定の文面からもリンクの行を外す
-    expect(checkNoticeText("order_paid", "line", null, "{{number}} {{order_link}}", false)).toEqual({ code: "body_unknown_tag", tag: "order_link" });
-    expect(defaultLineText("order_shipped", false)).toBe("【{{shop_name}}】ご注文の商品を発送しました。\n注文番号 {{number}}\n到着までしばらくお待ちください。");
-    expect(checkNoticeText("order_shipped", "line", null, defaultLineText("order_shipped", false), false)).toBeNull();
   });
 
   it("LINE のカード（0179）: 見た目がカードなら本文はリンクを外し、リンクはボタンに。altText は文字だけの知らせと同じ", () => {
@@ -164,7 +160,7 @@ describe("注文のメールと LINE", () => {
     expect(long.type === "flex" && [...long.altText].length).toBe(400);
   });
 
-  it("送るときの読み取り: 0154 を当てる前の DB は読まない（[]）", async () => {
+  it("送るときの読み取り: 行が無い・読めないときは []", async () => {
     const sb = new FakeSupabase();
     const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
     const shop = sb.addShop(owner.id, { slug: "my-shop", name: "S" });
@@ -172,8 +168,6 @@ describe("注文のメールと LINE", () => {
     const db = createPrivilegedDb({ url: sb.url, serviceRoleKey: sb.serviceRoleKey, fetch: (i, init) => sb.fetch(i, init) });
     expect(await db.shopNoticeTexts(shop.id, "order_paid")).toHaveLength(1);
     expect(await db.shopNoticeTexts(shop.id, "order_shipped")).toHaveLength(0);
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== NOTICE_TEXTS_MIGRATION);
-    expect(await db.shopNoticeTexts(shop.id, "order_paid")).toEqual([]);
     // 読めない（DB の一時的な誤り）ときも既定の文面で送るので [] を返す（知らせを止めない）
     const down = createPrivilegedDb({ url: sb.url, serviceRoleKey: sb.serviceRoleKey, fetch: async () => new Response("down", { status: 503 }) });
     expect(await down.shopNoticeTexts(shop.id, "order_paid")).toEqual([]);
@@ -213,15 +207,11 @@ describe("管理画面（/admin/shops/:id/notices）", () => {
     expect(s.sb.tables.shop_notice_texts).toHaveLength(0);
   });
 
-  it("今の決まりに合わない保存済みの文面には警告。0154 を当てる前は欄を出さない", async () => {
+  it("今の決まりに合わない保存済みの文面には警告", async () => {
     const s = setup();
     s.sb.tables.shop_notice_texts.push({ shop_id: s.shop.id, kind: "order_shipped", channel: "mail", subject: "発送 {{number}}", body: "{{order_details}}" });
     const admin = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
     expect(await (await admin.get(`/admin/shops/${s.shop.id}/notices`)).text()).toContain("既定の文面で送っています。直して保存してください");
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== NOTICE_TEXTS_MIGRATION);
-    const old = await (await (await Browser.loggedIn(appWith(s.sb), "owner@example.com", "password-123")).get(`/admin/shops/${s.shop.id}/notices`)).text();
-    expect(old).toContain("0154");
-    expect(old).not.toContain('name="body"');
   });
 });
 

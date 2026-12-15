@@ -40,17 +40,15 @@ import {
   type MemberSession,
 } from "../../members/auth";
 import { peekLogin, startLogin, verifyLogin, type LoginDeps } from "../../members/login";
-import { EMAIL_CHANGE_MIGRATION, startEmailChange, verifyEmailChange } from "../../members/email-change";
+import { startEmailChange, verifyEmailChange } from "../../members/email-change";
 import { openJson, randomToken, sealJson } from "../../util/signed";
 import { moduleEnabled } from "../../modules/registry";
 import { OAuthError, PROVIDERS, authorizeUrl, callbackPath, isProvider, pkce, providerClientId, providerIdentity, providerModule, secretPurpose, type Provider } from "../../modules/social-login/providers";
 import { openSecret } from "../../members/secret-box";
 import { ipHash, linkHash } from "../../members/auth";
 import { privilegedFor } from "../payment-deps";
-import { afterResponse, clearScopedCookie, clientIpFor, csrfGuard, formFields, getScopedCookie, migrationStateFor, navigateOnly, publicBaseUrl, readBodyLimited, setScopedCookie, yen, type Ctx } from "../common";
-import { migrated } from "../../db/migration-state";
+import { afterResponse, clearScopedCookie, clientIpFor, csrfGuard, formFields, getScopedCookie, navigateOnly, publicBaseUrl, readBodyLimited, setScopedCookie, yen, type Ctx } from "../common";
 import { recordLineFriend } from "../../line/friend";
-import { LINE_MEMBER_PREFS_MIGRATION, NOTICE_CHANNEL_MIGRATION } from "../../members/notice-channel";
 import { FAVORITES_MAX, favoritesEnabled, parseFavoriteBody } from "../../modules/favorites";
 import { memberNewsEnabled } from "../../modules/member-news";
 import { memberReader } from "../audience-render";
@@ -65,7 +63,7 @@ import type { AccountPageProps, AddressFormValues } from "../../themes/types";
 import { liquidThemeFor, renderAccount, renderCustomerLogin, type CustomerLoginInput } from "./liquid";
 import { type PublicShop } from "../../storefront/data";
 import type { Theme } from "../../themes";
-import { MEMBER_CANCELLABLE, TRYON_EXTEND_MIGRATION, TRYON_MODULE, dateLabel, memberExtendLeft, memberExtendable, todayHere, tryonSettings, ymdOrNull } from "../../modules/store-tryon";
+import { MEMBER_CANCELLABLE, TRYON_MODULE, dateLabel, memberExtendLeft, memberExtendable, todayHere, tryonSettings, ymdOrNull } from "../../modules/store-tryon";
 import { RECEIPT_MODULE, receiptSettings, renderReceipt, type ReceiptOrder } from "../../modules/receipt/render";
 import { receiptAvailable } from "../../modules/receipt/data";
 import { PASSKEY_CLIENT_JS, PASSKEY_MODULE, sendPasskeyAddedNotice } from "../../modules/passkey";
@@ -362,9 +360,8 @@ members.get("/:shop/account", async (c: Ctx) => {
   const errorCode = c.req.query("error") ?? "";
   const errorKey = ACCOUNT_ERRORS[errorCode];
   const flash = c.req.query("flash");
-  // メールアドレスの変更（0166）。当たるまで欄を出さない。コードを送った後とコードの誤りのときはコードの欄
-  const sfData = storefrontData(c);
-  const emailChange = sfData && Boolean(s.session.sid) && (await sfData.migratedTo(EMAIL_CHANGE_MIGRATION))
+  // メールアドレスの変更（0166）。セッションの行のある端末だけ。コードを送った後とコードの誤りのときはコードの欄
+  const emailChange = s.session.sid
     ? { step: flash === "email_code" || errorCode === "email_code_invalid" ? ("code" as const) : ("email" as const) }
     : null;
   const tryonConf = tryonSettings(s.shop.settings);
@@ -411,7 +408,7 @@ members.get("/:shop/account", async (c: Ctx) => {
         : null,
   };
   // Liquid のテーマの会員ページ（templates/customers/account）。無ければ・描けなければ既定のテーマ
-  const sf = sfData;
+  const sf = storefrontData(c);
   const ls = sf ? { shop: s.shop, sf, ctx: props.ctx } : null;
   const lt = ls ? await liquidThemeFor(c, ls) : null;
   if (ls && lt) {
@@ -455,8 +452,7 @@ members.post("/:shop/account/tryon/:number{[0-9]+}/extend", async (c: Ctx) => {
   const db = privilegedFor(c);
   if (!s || !db || !moduleEnabled(s.shop.settings, TRYON_MODULE)) return notFound(c);
   if (!s.session) return c.redirect(`${s.shopPath}/account/login`);
-  const sf = storefrontData(c);
-  if (tryonSettings(s.shop.settings).extend_max < 1 || !sf || !(await sf.migratedTo(TRYON_EXTEND_MIGRATION))) return c.redirect(`${s.shopPath}/account?error=tryon_not_extendable`);
+  if (tryonSettings(s.shop.settings).extend_max < 1) return c.redirect(`${s.shopPath}/account?error=tryon_not_extendable`);
   // 画面に出していた期限（hold_until）を添える。二度押し・送り直しは changed（もう延ばしてある）
   const f = await c.req.parseBody();
   const r = await db.memberTryonExtend(s.shop.id, s.session.cid, s.session.ep, Number(c.req.param("number")), todayHere(), ymdOrNull(f["hold_until"]));
@@ -812,8 +808,6 @@ members.post("/:shop/account/notice-channel", async (c: Ctx) => {
   const f = await formFields(c);
   const channel = f.channel === "line" || f.channel === "all" || f.channel === "mail" ? f.channel : null;
   if (!channel) return c.redirect(`${s.shopPath}/account`);
-  const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!state || !(await migrated(state, channel === "mail" ? LINE_MEMBER_PREFS_MIGRATION : NOTICE_CHANNEL_MIGRATION))) return notFound(c);
   const result: { r: "ok" | "invalid" | "line_unavailable" | "mail_unavailable" } = { r: "invalid" };
   // 世代が合わなければ（withMember と同じく）セッションを消してログインへ
   const ok = await withMember(c, s, async (db, m) => {
@@ -828,8 +822,6 @@ members.post("/:shop/account/notice-channel", async (c: Ctx) => {
 members.post("/:shop/account/line-marketing-consent", async (c: Ctx) => {
   const s = await scope(c);
   if (!s) return notFound(c);
-  const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!state || !(await migrated(state, LINE_MEMBER_PREFS_MIGRATION))) return notFound(c);
   const consent = (await formFields(c)).line_marketing_consent === "1";
   let unavailable = false;
   const ok = await withMember(c, s, (db, m) =>
@@ -1225,8 +1217,7 @@ const EMAIL_START_ERRORS: Record<string, string> = {
 
 members.post("/:shop/account/email", navigateOnly, async (c: Ctx) => {
   const s = await scope(c);
-  const sf = storefrontData(c);
-  if (!s || !sf || !(await sf.migratedTo(EMAIL_CHANGE_MIGRATION))) return notFound(c);
+  if (!s) return notFound(c);
   const ld = loginDeps(c);
   if (!s.session || !s.session.sid || !ld) return c.redirect(`${s.shopPath}/account/login`);
   const email = ((await formFields(c)).email ?? "").slice(0, 300);
@@ -1246,8 +1237,7 @@ members.post("/:shop/account/email", navigateOnly, async (c: Ctx) => {
 
 members.post("/:shop/account/email/verify", navigateOnly, async (c: Ctx) => {
   const s = await scope(c);
-  const sf = storefrontData(c);
-  if (!s || !sf || !(await sf.migratedTo(EMAIL_CHANGE_MIGRATION))) return notFound(c);
+  if (!s) return notFound(c);
   const ld = loginDeps(c);
   if (!s.session || !s.session.sid || !ld) return c.redirect(`${s.shopPath}/account/login`);
   const code = ((await formFields(c)).code ?? "").slice(0, 20);
@@ -1422,14 +1412,8 @@ members.get("/_oauth/:provider/callback", async (c: Ctx) => {
   if (!r.ok) return fail(r.reason === "already_linked" || r.reason === "other_linked" || r.reason === "reauth" ? r.reason : "oauth");
   // 公式アカウントの友だちか（0194）: 応答の後に 1 回だけ確かめて覚える（ログインを遅くしない。トークンが無いショップは何もしない）
   if (p === "line") {
-    const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
     const config = c.get("adapters").config;
-    await afterResponse(
-      c,
-      (async () => {
-        if (state && (await migrated(state, LINE_MEMBER_PREFS_MIGRATION))) await recordLineFriend({ fetch: c.get("deps").fetch, db, secret, config }, st.shop, r.customer_id, identity.sub);
-      })().catch(() => undefined),
-    );
+    await afterResponse(c, recordLineFriend({ fetch: c.get("deps").fetch, db, secret, config }, st.shop, r.customer_id, identity.sub).catch(() => undefined));
   }
   if (st.mode === "link") {
     // 本人に知らせる（0057。盗まれたセッションから連携されても気づけるように）

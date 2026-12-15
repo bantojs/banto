@@ -10,10 +10,6 @@
  */
 import { audienceOk, type AudienceContext } from "../members/audience";
 
-/** 会員の条件ごとの送料無料の金額（0171） */
-export const AUDIENCE_FREE_SHIPPING_MIGRATION = "0171_audience_free_shipping";
-/** 送料無料の金額にセール商品を含まない印（0183） */
-export const FREE_SHIPPING_EXCLUDE_SALE_MIGRATION = "0183_free_shipping_exclude_sale";
 /** 決まりの数の上限（DB の banto_audience_free_rules も同じ読み方で先頭の 10 件だけを見る） */
 export const AUDIENCE_FREE_RULES_MAX = 10;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

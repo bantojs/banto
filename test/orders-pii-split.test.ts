@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, appWith } from "./helpers";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 
 /** 購入者の個人情報のスコープを分ける（0173: orders:contact / orders:address）。DB の規則は test/db/orders-pii-split.test.ts */
-function setup(opts: { migrations?: string[] } = {}) {
-  const sb = new FakeSupabase(opts.migrations ? { appliedMigrations: opts.migrations } : {});
+function setup() {
+  const sb = new FakeSupabase();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, { slug: "s", name: "分けるお店", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c" });
   const now = new Date().toISOString();
@@ -63,7 +62,7 @@ describe("REST /api/v1/tryon-requests", () => {
 });
 
 describe("発行の画面", () => {
-  it("orders:contact・orders:address を選べる（個人情報の印つき）。0173 の前は出さない", async () => {
+  it("orders:contact・orders:address を選べる（個人情報の印つき）", async () => {
     const s = setup();
     const b = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
     const html = await (await b.get(`/admin/shops/${s.shop.id}/tokens`)).text();
@@ -71,23 +70,13 @@ describe("発行の画面", () => {
     expect(html).toContain('value="orders:address"');
     expect(html).toContain("氏名・メール・電話");
     expect(html).not.toMatch(/value="orders:contact" checked/);
-    const old = setup({ migrations: BUNDLED_MIGRATIONS.filter((m) => m !== "0173_orders_pii_split") });
-    const b2 = await Browser.loggedIn(old.app, "owner@example.com", "password-123");
-    const oldHtml = await (await b2.get(`/admin/shops/${old.shop.id}/tokens`)).text();
-    expect(oldHtml).not.toContain('value="orders:contact"');
-    expect(oldHtml).not.toContain('value="orders:address"');
-    expect(oldHtml).toContain('value="orders:pii"');
   });
 
-  it("0173 の前の DB では新しいスコープを付けて発行できない", async () => {
+  it("新しいスコープを付けて発行できる", async () => {
     const form = "name=x&scopes=orders%3Aread&scopes=orders%3Acontact&expires_days=30";
     const cur = setup();
     const b1 = await Browser.loggedIn(cur.app, "owner@example.com", "password-123");
     await b1.postRaw(`/admin/shops/${cur.shop.id}/tokens`, form, "application/x-www-form-urlencoded");
     expect(cur.sb.tables.api_tokens.map((t) => t["scopes"])).toEqual([["orders:read", "orders:contact"]]);
-    const old = setup({ migrations: BUNDLED_MIGRATIONS.filter((m) => m !== "0173_orders_pii_split") });
-    const b = await Browser.loggedIn(old.app, "owner@example.com", "password-123");
-    await b.postRaw(`/admin/shops/${old.shop.id}/tokens`, form, "application/x-www-form-urlencoded");
-    expect(old.sb.tables.api_tokens.some((t) => (t["scopes"] as string[]).includes("orders:contact"))).toBe(false);
   });
 });

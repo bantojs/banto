@@ -75,6 +75,37 @@ async function buy(t: ReturnType<typeof setup>, b: Browser) {
 }
 
 describe("サーバーから送る（管理画面 → 購入 → 取り消し）", () => {
+  it("連携の画面では GA4 のサーバー送信の送信先を変えさせない・消させない（GA4 の画面へ回す。0195）", async () => {
+    const t = setup();
+    const admin = await Browser.loggedIn(t.app, "owner@example.com", "password-123");
+    await admin.post(`/admin/shops/${t.shop.id}/modules/ga4/mp`, { api_secret: "SeCrEt_1234567" });
+    const ep = t.sb.tables.hook_endpoints.find((r) => String(r["url"]).endsWith("/plugins/ga4_mp"))!;
+    const ga4Page = `/admin/shops/${t.shop.id}/modules/ga4#mp`;
+    expect((await admin.post(`/admin/shops/${t.shop.id}/hooks/${String(ep["id"])}`, { name: "x", events: "order.created" })).headers.get("location")).toBe(ga4Page);
+    expect((await admin.post(`/admin/shops/${t.shop.id}/hooks/${String(ep["id"])}/delete`, {})).headers.get("location")).toBe(ga4Page);
+    const still = t.sb.tables.hook_endpoints.find((r) => r["id"] === ep["id"])!;
+    expect(still).toMatchObject({ enabled: true, events: ["order.created", "order.cancelled"] });
+  });
+
+  it("GA4 のモジュールを OFF にした後は、連携の画面から送信先と API シークレットを消せる（0195）", async () => {
+    const t = setup();
+    const admin = await Browser.loggedIn(t.app, "owner@example.com", "password-123");
+    await admin.post(`/admin/shops/${t.shop.id}/modules/ga4/mp`, { api_secret: "SeCrEt_1234567" });
+    const ep = t.sb.tables.hook_endpoints.find((r) => String(r["url"]).endsWith("/plugins/ga4_mp"))!;
+    const detail = `/admin/shops/${t.shop.id}/hooks/${String(ep["id"])}`;
+    // ON のあいだは編集・削除の欄を出さず、GA4 の画面へのリンクだけ
+    const on = await (await admin.get(detail)).text();
+    expect(on).toContain(`/admin/shops/${t.shop.id}/modules/ga4#mp`);
+    expect(on).not.toContain(`action="${detail}/delete"`);
+    const shop = t.sb.tables.shops[0]!;
+    const settings = shop["settings"] as Record<string, Record<string, unknown>>;
+    shop["settings"] = { ...settings, modules: { ...settings["modules"], ga4: false } };
+    expect(await (await admin.get(detail)).text()).toContain(`action="${detail}/delete"`);
+    expect((await admin.post(`${detail}/delete`, {})).headers.get("location")).toBe(`/admin/shops/${t.shop.id}/hooks?flash=deleted`);
+    expect(t.sb.tables.hook_endpoints.find((r) => r["id"] === ep["id"])).toBeUndefined();
+    expect(t.sb.tables.shop_secret_boxes.find((r) => r["purpose"] === "ga4_mp")?.["secret_box"] ?? null).toBeNull();
+  });
+
   it("API シークレットを保存すると purchase をサーバーから送り、完了画面のタグは purchase を送らない", async () => {
     const t = setup();
     const admin = await Browser.loggedIn(t.app, "owner@example.com", "password-123");

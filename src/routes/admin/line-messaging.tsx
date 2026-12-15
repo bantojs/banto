@@ -15,20 +15,14 @@ import { createPrivilegedDb } from "../../db/privileged";
 import { lineTokenFor } from "../../plugins/line_token";
 import { LINE_PUSH_URL } from "../../plugins/line_notify";
 import { bundledPluginUrl } from "../../plugins/types";
-import { LINE_NOTICE_LINKS_MIGRATION, noticeLine, type NoticeKind, type NoticeTextRow } from "../../notices/templates";
+import { noticeLine, type NoticeKind, type NoticeTextRow } from "../../notices/templates";
 import { lineMessageShapeError, type LineMessage } from "../../notices/line-card";
 import type { ShopRow } from "../../db/types";
 import { buyerLineMessage } from "../../plugins/line_buyer";
-import { kindsFor, remindersReady, sampleValues } from "./notices";
+import { kindsFor, sampleValues } from "./notices";
 import type { MessageKey } from "../../i18n";
 import { actorHeader } from "../../audit";
-import { migrated } from "../../db/migration-state";
 import { UUID_RE } from "../../util/cursor";
-
-/** テスト送信の宛先を会員のメールアドレスで選ぶ（0177） */
-export const LINE_TEST_MEMBER_MIGRATION = "0177_line_test_member";
-/** 会員の詳細から会員の id で選ぶ（0178。メールアドレスの無い会員にも） */
-export const LINE_TEST_MEMBER_ID_MIGRATION = "0178_line_test_member_id";
 
 /** 宣伝の月の上限の既定（0105 の banto_line_marketing_limit と同じ） */
 export const LINE_MARKETING_LIMIT_DEFAULT = 150;
@@ -59,12 +53,12 @@ lineMessaging.get("/:shopId/line-messaging", requireOwner, async (c: AdminContex
   const usage = can(c.get("shopAccess"), "marketing") ? await owner(c).db.rpc<{ count: number; limit: number }>("line_marketing_usage", { p_shop_id: shop.id }) : null;
   const { buyerEndpoint, mailEndpoint, notifyTo } = await lineEndpoints(c, shop.id);
   const recent = buyerEndpoint ? await recentLineDeliveries(c, shop.id, buyerEndpoint, mailEndpoint) : [];
-  const kinds = kindsFor(shop.settings, [], await remindersReady(c));
+  const kinds = kindsFor(shop.settings);
   const sentTo = c.req.query("to") ?? "";
   // テスト送信は文面（項目 settings でしか読めない shop_notice_texts）を使うので、settings も持つ人だけ
   const canTest = can(c.get("shopAccess"), "settings");
   // 会員のメールアドレスで宛先を選ぶ（0177）のは、会員の項目も持つ人だけ
-  const canMember = canTest && can(c.get("shopAccess"), "customers") && (await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, LINE_TEST_MEMBER_MIGRATION));
+  const canMember = canTest && can(c.get("shopAccess"), "customers");
   const testFlash = (TEST_FLASHES as readonly string[]).includes(flash ?? "") ? (flash as TestFlash) : null;
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("linemsg.title")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("plugins.title"), href: `/admin/shops/${shop.id}/plugins` }, { label: t("linemsg.title") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "plugins", here: "line-messaging" }}>
@@ -289,13 +283,12 @@ async function recentLineDeliveries(c: AdminContext, shopId: string, endpointId:
 
 /**
  * テスト送信のメッセージ。見本の値（注文番号 1001・合計 ¥3,300）を差し込み、先頭に【テスト送信】。
- * 0179 から注文の知らせは本番と同じ組み立て（リンクは見本の注文番号でこのショップの注文照会へ、発送はヤマト運輸の見本の番号、
- * 見た目がカードならカード）。0179 を当てる前の DB では本番の知らせにリンクが載らないので、テストにも載せない
+ * 注文の知らせは本番と同じ組み立て（0179。リンクは見本の注文番号でこのショップの注文照会へ、発送はヤマト運輸の見本の番号、
+ * 見た目がカードならカード）
  */
 async function testMessage(c: AdminContext, shop: ShopRow, kind: NoticeKind, texts: readonly NoticeTextRow[] | null): Promise<LineMessage> {
   const prefix = t("linemsg.test_prefix");
-  const links = await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, LINE_NOTICE_LINKS_MIGRATION);
-  if (links && (kind === "order_paid" || kind === "order_shipped")) {
+  if (kind === "order_paid" || kind === "order_shipped") {
     const headless = shop.settings?.["headless"];
     const h = headless && typeof headless === "object" ? (headless as Record<string, unknown>) : {};
     const m = buyerLineMessage(
@@ -318,8 +311,7 @@ async function testMessage(c: AdminContext, shop: ShopRow, kind: NoticeKind, tex
     )!;
     return withTestPrefix(m, prefix);
   }
-  const sample = links ? sampleValues(kind, shop.name) : { ...sampleValues(kind, shop.name), order_link: "", tracking: "" };
-  return { type: "text", text: `${prefix}\n${noticeLine(kind, texts, sample)}` };
+  return { type: "text", text: `${prefix}\n${noticeLine(kind, texts, sampleValues(kind, shop.name))}` };
 }
 
 /** 【テスト送信】の印（文字なら頭に、カードなら代わりの文と本文の頭に） */
@@ -354,7 +346,7 @@ lineMessaging.post("/:shopId/line-messaging/test", requireOwner, async (c: Admin
   const memberId = UUID_RE.test(f.customer_id ?? "") ? (f.customer_id as string) : null;
   const email = memberId ? "" : (f.email ?? "").trim();
   let to = email || memberId ? "" : (f.to ?? "").trim();
-  const kind = kindsFor(shop.settings, [], await remindersReady(c)).find((k) => k === f.kind) as NoticeKind | undefined;
+  const kind = kindsFor(shop.settings).find((k) => k === f.kind) as NoticeKind | undefined;
   // 宛先の UID は、運営者が入れたもの（LINE_USER_ID_RE に合うもの）だけを画面に戻す。会員のメール・id で引いた UID・メールは戻さない
   const typed = email || memberId ? "" : to;
   const back = (code: string) =>
@@ -372,8 +364,6 @@ lineMessaging.post("/:shopId/line-messaging/test", requireOwner, async (c: Admin
   if (email || memberId) {
     // 会員のメールアドレス（0177）か会員の id（0178）で宛先を選ぶ: 会員の項目も要る。UID は Worker の中だけで使う
     if (!can(c.get("shopAccess"), "customers")) return back("test_member_needs_customers");
-    const state = { db: owner(c).db, cache: c.get("adapters").cache };
-    if (!(await migrated(state, memberId ? LINE_TEST_MEMBER_ID_MIGRATION : LINE_TEST_MEMBER_MIGRATION))) return back("test_failed");
     let r: Awaited<ReturnType<typeof privileged.lineTestRecipient>>;
     try {
       r = memberId ? await privileged.lineTestRecipientMember(shop.id, memberId) : await privileged.lineTestRecipient(shop.id, email);

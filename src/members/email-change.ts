@@ -17,9 +17,6 @@ import { formatDateTime } from "../i18n/time";
 import { planLimitOf } from "../plan/limits";
 import { emailChangeCodeHash, generateCode, ipHash, isEmail, normalizeEmail } from "./auth";
 
-/** このマイグレーションが当たるまで画面・API に出さない */
-export const EMAIL_CHANGE_MIGRATION = "0166_member_email_change";
-
 export interface EmailChangeDeps {
   db: PrivilegedDb;
   secret: string;

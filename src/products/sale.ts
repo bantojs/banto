@@ -23,9 +23,9 @@ export function comingSoon(p: { released_at?: string | null }, now: number = Dat
 export function purchaseBlockOf(
   p: { released_at?: string | null; store_only?: boolean | null },
   audienceOk: boolean,
-  opts: { /** 発売日で買えなくするか（0148 が当たっていれば。0146 だけの DB では発売日は並びだけ） */ saleDates?: boolean; now?: number } = {},
+  opts: { now?: number } = {},
 ): PurchaseBlock | null {
-  if ((opts.saleDates ?? true) && comingSoon(p, opts.now ?? Date.now())) return "coming_soon";
+  if (comingSoon(p, opts.now ?? Date.now())) return "coming_soon";
   if (!audienceOk) return "members_only";
   if (p.store_only === true) return "store_only";
   return null;

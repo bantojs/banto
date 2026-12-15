@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, MemoryStorage, appWith } from "./helpers";
-import { ATTR_FILTER_MIGRATION, attrsInvalid, listAttrsOf, listFilterOf } from "../src/storefront/list-filter";
+import { attrsInvalid, listAttrsOf, listFilterOf } from "../src/storefront/list-filter";
 import { productsUrl } from "../src/storefront/urls";
 import { fieldDefinitions, fieldRowsFromForm, filterFields } from "../src/products/fields";
 import { forgetThemes } from "../src/themes/liquid/cache";
@@ -15,9 +15,9 @@ const DEFS = [
   { key: "origin", label: "原産国", type: "select", options: ["日本"], public: true },
 ];
 
-function setup(opts: { theme?: Record<string, string>; applied?: string[] } = {}) {
+function setup(opts: { theme?: Record<string, string> } = {}) {
   if (opts.theme) forgetThemes();
-  const sb = new FakeSupabase(opts.applied ? { appliedMigrations: opts.applied } : {});
+  const sb = new FakeSupabase();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, { slug: "my-shop", name: "S", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c", settings: { product_fields: DEFS } });
   const add = (slug: string, attributes: Record<string, string>) => {
@@ -86,27 +86,21 @@ describe("お店の画面", () => {
     expect(or).toContain("COAT");
   });
 
-  it("絞り込みの印の無い項目の URL は読まない。0187 の前は絞らず札も出さない", async () => {
+  it("絞り込みの印の無い項目の URL は読まない", async () => {
     const s = setup();
     const html = await (await new Browser(s.app, BASE).get(`/my-shop/products?${encodeURIComponent("filter.p.m.custom.origin")}=%E6%97%A5%E6%9C%AC`)).text();
     expect(html).toContain("COAT");
-    const old = setup({ applied: new FakeSupabase().appliedMigrations.filter((m) => m !== ATTR_FILTER_MIGRATION) });
-    const oh = await (await new Browser(old.app, BASE).get(`/my-shop/products?${SEASON}=26SS`)).text();
-    expect(oh).toContain("COAT");
-    expect(oh).not.toContain("attr-filter");
   });
 });
 
 describe("公開 API", () => {
-  it("filter.p.m.custom.<鍵> と attrs（件数）。使えない鍵は 400、0187 の前は 409", async () => {
+  it("filter.p.m.custom.<鍵> と attrs（件数）。使えない鍵は 400", async () => {
     const s = setup();
     const r = await api(s.app, `?${SEASON}=26SS&${MATERIAL}=%E7%B6%BF`);
     expect(slugs(r.body)).toEqual(["shirt"]);
     expect(r.body.attrs).toEqual(expect.arrayContaining([{ key: "season", value: "26SS", count: 2 }, { key: "material", value: "綿", count: 2 }]));
     expect((await api(s.app, `?${encodeURIComponent("filter.p.m.custom.origin")}=x`)).body).toMatchObject({ error: "invalid_request", field: "filter.p.m.custom" });
     expect((await api(s.app, `?${SEASON}=26SS&q=sh`)).status).toBe(200);
-    const old = setup({ applied: new FakeSupabase().appliedMigrations.filter((m) => m !== ATTR_FILTER_MIGRATION) });
-    expect((await api(old.app, `?${SEASON}=26SS`)).status).toBe(409);
   });
 });
 
@@ -128,7 +122,7 @@ describe("テーマ（Liquid）", () => {
 });
 
 describe("管理画面の項目の表", () => {
-  it("「絞り込み」の欄で印を付け外しできる（0187 の前は欄を出さない）", async () => {
+  it("「絞り込み」の欄で印を付け外しできる", async () => {
     const s = setup();
     const b = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
     const html = await (await b.get(`/admin/shops/${s.shop.id}/fields`)).text();
@@ -137,8 +131,5 @@ describe("管理画面の項目の表", () => {
     await b.post(`/admin/shops/${s.shop.id}/fields`, { f_n: "3", f_orig_0: "season", f_label_0: "シーズン", f_type_0: "select", f_options_0: "26SS, 25AW", f_vis_0: "public", f_orig_1: "material", f_label_1: "素材", f_type_1: "select", f_options_1: "綿, 麻", f_vis_1: "public", f_orig_2: "origin", f_label_2: "原産国", f_type_2: "select", f_options_2: "日本", f_vis_2: "public", f_filter_2: "on" });
     const saved = (s.sb.tables.shops[0]!["settings"] as { product_fields: { key: string; filter?: boolean }[] }).product_fields;
     expect(saved.map((f) => [f.key, f.filter === true])).toEqual([["season", false], ["material", false], ["origin", true]]);
-    const old = setup({ applied: new FakeSupabase().appliedMigrations.filter((m) => m !== ATTR_FILTER_MIGRATION) });
-    const ob = await Browser.loggedIn(old.app, "owner@example.com", "password-123");
-    expect(await (await ob.get(`/admin/shops/${old.shop.id}/fields`)).text()).not.toContain("f_filter_");
   });
 });

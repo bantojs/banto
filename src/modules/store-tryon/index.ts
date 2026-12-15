@@ -103,11 +103,6 @@ export interface TryonSettings {
   reminder_hour: number | null;
 }
 
-/** 前日のお知らせ（0152）が当たっていれば DB が送る */
-export const TRYON_REMINDER_MIGRATION = "0152_tryon_reminder";
-
-/** 取り置きの延長（0151）が当たっていれば DB が延長を受ける */
-export const TRYON_EXTEND_MIGRATION = "0151_tryon_extend";
 export const TRYON_EXTEND_MAX = 5;
 
 /**

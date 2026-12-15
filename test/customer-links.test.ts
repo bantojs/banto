@@ -3,13 +3,12 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, appWith } from "./helpers";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 
 /** 会員の結びつけの一覧（0167、GET /api/v1/customers/links、customers:links）。DB の規則は test/db/customer-links.test.ts */
 const KEY = "k".repeat(16) + "-link-key-for-tests-0123456789";
 
-function setup(opts: { migrations?: string[] } = {}) {
-  const sb = new FakeSupabase(opts.migrations ? { appliedMigrations: opts.migrations } : {});
+function setup() {
+  const sb = new FakeSupabase();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, { slug: "s", name: "結びつけのお店", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c", settings: { members_enabled: true } });
   const other = sb.addShop(owner.id, { slug: "o", name: "ほかのお店", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c", settings: { members_enabled: true } });
@@ -109,13 +108,6 @@ describe("GET /api/v1/customers/links", () => {
     expect((await get(app, tok)).json.limit).toBe(100);
   });
 
-  it("0167 を当てる前は 409 migration_required", async () => {
-    const { sb, shop, app } = setup({ migrations: BUNDLED_MIGRATIONS.filter((m) => m !== "0167_customer_links") });
-    const r = await get(app, await issue(sb, shop.id, ["customers:links"]));
-    expect(r.status).toBe(409);
-    expect(r.json.error?.code).toBe("migration_required");
-  });
-
   it("/customers/{id} とぶつからない（links を会員 id として引かない: 引けば 404、ここはスコープで 401）", async () => {
     const { sb, shop, app } = setup();
     const tok = await issue(sb, shop.id, ["customers:read"]);
@@ -125,14 +117,11 @@ describe("GET /api/v1/customers/links", () => {
 });
 
 describe("発行の画面", () => {
-  it("customers:links を選べる。0167 の前は出さない", async () => {
+  it("customers:links を選べる", async () => {
     const s = setup();
     const b2 = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
     const html = await (await b2.get(`/admin/shops/${s.shop.id}/tokens`)).text();
     expect(html).toContain('value="customers:links"');
     expect(html).toContain("LINE の UID の鍵付きハッシュだけ");
-    const old = setup({ migrations: BUNDLED_MIGRATIONS.filter((m) => m !== "0167_customer_links") });
-    const b3 = await Browser.loggedIn(old.app, "owner@example.com", "password-123");
-    expect(await (await b3.get(`/admin/shops/${old.shop.id}/tokens`)).text()).not.toContain('value="customers:links"');
   });
 });

@@ -3,7 +3,7 @@ import type { AppEnv } from "../../app";
 import { createPrivilegedDb } from "../../db/privileged";
 import { ApiError, ApiService, imageOptionsInput, parseOptionsText, isInquiryApiStatus, isTryonApiStatus } from "../../api/service";
 import { bearerToken } from "../../api/tokens";
-import { MAX_JSON_BODY_BYTES, inquiryMailFor, migrationStateFor, publicBaseUrl, readBodyLimited, relayStatus, type Ctx } from "../common";
+import { MAX_JSON_BODY_BYTES, inquiryMailFor, publicBaseUrl, readBodyLimited, relayStatus, type Ctx } from "../common";
 import { BANTO_VERSION } from "../../version";
 import { openapiDocument } from "./openapi";
 import { MAX_IMAGE_BYTES, MAX_THUMB_BYTES } from "../../media/images";
@@ -38,7 +38,6 @@ apiV1.use("*", async (c, next) => {
     fetch: c.get("deps").fetch,
     publicFetch: c.get("adapters").publicFetch,
     config: c.get("adapters").config,
-    migrationState: migrationStateFor(c, url),
     inquiryMail: inquiryMailFor(c),
     privateStorage: c.get("adapters").privateStorage ?? null,
     publicBase: publicBaseUrl(c),

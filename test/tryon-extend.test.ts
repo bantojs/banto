@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, appWith, memberLogin, memberMail } from "./helpers";
-import { TRYON_EXTEND_MIGRATION, memberExtendLeft, memberExtendable, todayHere, addDays, tryonSettings } from "../src/modules/store-tryon";
+import { memberExtendLeft, memberExtendable, todayHere, addDays, tryonSettings } from "../src/modules/store-tryon";
 import { buildTryonMails } from "../src/modules/store-tryon/mail";
 import { tryonLineMessage } from "../src/plugins/line_buyer";
 
@@ -76,44 +76,30 @@ describe("会員ページ", () => {
     expect(hook?.["payload"]).toMatchObject({ status: "ready", extended: true, extend_count: 2 });
   });
 
-  it("延長の回数が 0（既定）のショップ・0151 を当てる前はボタンを出さず、送っても断る", async () => {
+  it("延長の回数が 0（既定）のショップはボタンを出さず、送っても断る", async () => {
     const off = setup({});
     const a = await readyRequest(off);
     expect(await (await a.b.get("/my-shop/account")).text()).not.toContain("/extend");
     expect((await a.b.post("/my-shop/account/tryon/1/extend", {})).headers.get("location")).toBe("/my-shop/account?error=tryon_not_extendable");
-    const old = setup();
-    old.sb.appliedMigrations = old.sb.appliedMigrations.filter((m) => m !== TRYON_EXTEND_MIGRATION);
-    const o = await readyRequest(old);
-    expect(await (await o.b.get("/my-shop/account")).text()).not.toContain("/extend");
-    expect((await o.b.post("/my-shop/account/tryon/1/extend", {})).headers.get("location")).toBe("/my-shop/account?error=tryon_not_extendable");
-    expect(o.r["hold_until"]).toBe(addDays(todayHere(), 2));
   });
 });
 
 describe("ヘッドレス", () => {
-  it("一覧に extendable・extend_left、POST …/extend で延ばす（hold_until が違えば 409 changed）。0151 の前は 409 migration_required", async () => {
-    for (const before of [false, true]) {
-      const s = setup();
-      if (before) s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== TRYON_EXTEND_MIGRATION);
-      const hold = addDays(todayHere(), 2);
-      await readyRequest(s, hold);
-      const call = async (path: string, body: unknown, token?: string) => {
-        const res = await s.app.request(`${BASE}${path}`, { method: body === undefined ? "GET" : "POST", headers: { origin: "https://wp.example.com", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-        return { status: res.status, json: (await res.json()) as Record<string, unknown> };
-      };
-      const login = await call("/api/shops/my-shop/members/login", { email: "hanako@example.com" });
-      const token = (await call("/api/shops/my-shop/members/verify", { challenge_id: login.json["challenge_id"], code: s.mail.code("hanako@example.com") })).json["access_token"] as string;
-      const list = await call("/api/shops/my-shop/members/tryon", undefined, token);
-      if (before) {
-        expect((list.json["requests"] as Record<string, unknown>[])[0]).toMatchObject({ extendable: false, extend_left: 0 });
-        expect(await call("/api/shops/my-shop/members/tryon/1/extend", {}, token)).toMatchObject({ status: 409, json: { error: "migration_required" } });
-        continue;
-      }
-      expect((list.json["requests"] as Record<string, unknown>[])[0]).toMatchObject({ extendable: true, extend_left: 1, extend_count: 0 });
-      expect(await call("/api/shops/my-shop/members/tryon/1/extend", { hold_until: "2000-01-01" }, token)).toMatchObject({ status: 409, json: { error: "changed" } });
-      expect(await call("/api/shops/my-shop/members/tryon/1/extend", { hold_until: hold }, token)).toMatchObject({ status: 200, json: { ok: true, extend_count: 1 } });
-      expect(await call("/api/shops/my-shop/members/tryon/1/extend", {}, token)).toMatchObject({ status: 409, json: { error: "limit" } });
-    }
+  it("一覧に extendable・extend_left、POST …/extend で延ばす（hold_until が違えば 409 changed）", async () => {
+    const s = setup();
+    const hold = addDays(todayHere(), 2);
+    await readyRequest(s, hold);
+    const call = async (path: string, body: unknown, token?: string) => {
+      const res = await s.app.request(`${BASE}${path}`, { method: body === undefined ? "GET" : "POST", headers: { origin: "https://wp.example.com", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+    };
+    const login = await call("/api/shops/my-shop/members/login", { email: "hanako@example.com" });
+    const token = (await call("/api/shops/my-shop/members/verify", { challenge_id: login.json["challenge_id"], code: s.mail.code("hanako@example.com") })).json["access_token"] as string;
+    const list = await call("/api/shops/my-shop/members/tryon", undefined, token);
+    expect((list.json["requests"] as Record<string, unknown>[])[0]).toMatchObject({ extendable: true, extend_left: 1, extend_count: 0 });
+    expect(await call("/api/shops/my-shop/members/tryon/1/extend", { hold_until: "2000-01-01" }, token)).toMatchObject({ status: 409, json: { error: "changed" } });
+    expect(await call("/api/shops/my-shop/members/tryon/1/extend", { hold_until: hold }, token)).toMatchObject({ status: 200, json: { ok: true, extend_count: 1 } });
+    expect(await call("/api/shops/my-shop/members/tryon/1/extend", {}, token)).toMatchObject({ status: 409, json: { error: "limit" } });
   });
 });
 
@@ -131,15 +117,6 @@ describe("管理画面の設定", () => {
     expect("request_days" in st).toBe(false);
   });
 
-  it("0151 を当てる前は延長の欄を出さず、保存しても延長の値を変えない", async () => {
-    const s = setup({ extend_max: 1 });
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== TRYON_EXTEND_MIGRATION);
-    const admin = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
-    const base = `/admin/shops/${s.shop.id}/modules/store-tryon`;
-    expect(await (await admin.get(base)).text()).not.toContain('name="extend_max"');
-    await admin.post(`${base}/settings`, { mode: "shop", hold_days: "7", min_days: "3", max_days: "14", max_items: "5", max_open_per_customer: "1", notice: "" });
-    expect((s.shop["settings"] as Record<string, Record<string, unknown>>)["store_tryon"]).toMatchObject({ extend_max: 1, max_open_per_customer: 1 });
-  });
 });
 
 describe("判定とお知らせ", () => {

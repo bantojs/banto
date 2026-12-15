@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COUPON_COD_MIGRATION, PAYMENT_METHOD_RE, couponSubject, customerAttributesOf, evaluateDiscounts, normalizeCode, parseCampaigns, type Campaign, type DiscountLine } from "../src/commerce/discounts";
+import { PAYMENT_METHOD_RE, couponSubject, customerAttributesOf, evaluateDiscounts, normalizeCode, parseCampaigns, type Campaign, type DiscountLine } from "../src/commerce/discounts";
 
 const NOW = Date.parse("2026-10-16T12:00:00Z");
 const tree: Record<string, string | null> = { tops: null, tees: "tops", food: null };
@@ -145,7 +145,6 @@ describe("値引きの判定と計算（discounts.ts）", () => {
     expect([k.applied.length, k.paymentTypes]).toEqual([1, ["paypay"]]);
     expect(evaluateDiscounts(["M"], [mixed], LINES, 0, cod).applied).toHaveLength(1);
     expect(PAYMENT_METHOD_RE.test("cod")).toBe(true);
-    expect(COUPON_COD_MIGRATION).toBe("0158_coupon_cod");
   });
 
   it("会員の独自項目（0049）: 条件の鍵ごとにどれかの値に合う会員だけ。ゲストと項目の無い会員は attributes で断る。前後の空白と大文字小文字は区別しない", () => {

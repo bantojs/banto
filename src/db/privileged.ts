@@ -7,7 +7,7 @@
 import { AuthError } from "../auth/supabase";
 import { supabaseHeaders } from "./api-keys";
 import { ACTOR_HEADER } from "../audit";
-import { NOTICE_TEXTS_MIGRATION, type NoticeTextRow } from "../notices/templates";
+import type { NoticeTextRow } from "../notices/templates";
 import type { MemberNewsList } from "../modules/member-news";
 
 /** お知らせの受け取り方（0176: all = メールと LINE、line = LINE だけ。0194: mail = メールだけ） */
@@ -284,8 +284,6 @@ export interface PrivilegedDb {
   confirmReservation(reservationId: string, shopId: string, order: OrderInput): Promise<string>;
   /** 予約の支払い方法の手数料をショップの決まりで確かめる（0170。値引きを付けた後、決済ページを作る前）。違えば amount_mismatch */
   reservationPaymentFeeCheck(reservationId: string, shopId: string): Promise<number>;
-  /** ログイン中の会員が当てはまる会員の条件のうち、いちばん低い送料無料の金額（0171）。無ければ null */
-  memberFreeShippingOver(shopId: string, member: { id: string; epoch: number; sid: string }): Promise<number | null>;
   /** 0183: 会員が当てはまる会員の条件ごとの送料無料の決まり（金額とセール商品を含まない印）。当てはまらなければ [] */
   memberFreeShipping(shopId: string, member: { id: string; epoch: number; sid: string }): Promise<{ over: number; excludeSale: boolean }[]>;
   /** 予約に購入者情報・送料・会員 ID を一時保持させる（確定時に orders へ移る） */
@@ -354,9 +352,7 @@ export interface PrivilegedDb {
   tryonExpire(today: string): Promise<number>;
   /** 来店期限の前日のお知らせを積む（0152。today・hour はショップの時間帯） */
   tryonRemind(today: string, hour: number): Promise<number>;
-  /** 当たっているマイグレーションの版（banto_setup_state。Cron が新しい関数を呼ぶ前に確かめる） */
-  appliedMigrations(): Promise<string[]>;
-  /** ショップが直したお知らせの文面（0154。当てる前の DB・行が無ければ []）。その知らせのメールと LINE の行 */
+  /** ショップが直したお知らせの文面（0154。行が無ければ []）。その知らせのメールと LINE の行 */
   shopNoticeTexts(shopId: string, kind: string): Promise<NoticeTextRow[]>;
   /** 公開日を過ぎた非公開の商品を公開する（0148）。公開した数 */
   publishScheduledProducts(): Promise<number>;
@@ -724,10 +720,6 @@ export function createPrivilegedDb(opts: PrivilegedDbOptions): PrivilegedDb {
     confirmReservation: (reservationId, shopId, order) =>
       rpc<string>("confirm_reservation", { p_reservation_id: reservationId, p_shop_id: shopId, p_order: order }),
     reservationPaymentFeeCheck: (reservationId, shopId) => rpc<number>("reservation_payment_fee_check", { p_reservation_id: reservationId, p_shop_id: shopId }),
-    memberFreeShippingOver: async (shopId, member) => {
-      const r = await rpc<unknown>("member_free_shipping_over", { p_shop_id: shopId, p_customer_id: member.id, p_epoch: member.epoch, p_session_id: member.sid });
-      return typeof r === "number" && Number.isInteger(r) && r >= 0 ? r : null;
-    },
     memberFreeShipping: async (shopId, member) => {
       const r = await rpc<unknown>("member_free_shipping", { p_shop_id: shopId, p_customer_id: member.id, p_epoch: member.epoch, p_session_id: member.sid });
       if (!Array.isArray(r)) return [];
@@ -764,15 +756,9 @@ export function createPrivilegedDb(opts: PrivilegedDbOptions): PrivilegedDb {
     tryonLineRecipient: (requestId, shopId) => rpc("tryon_line_recipient", { p_request_id: requestId, p_shop_id: shopId }),
     tryonExpire: (today) => rpc("tryon_expire", { p_today: today }),
     tryonRemind: (today, hour) => rpc("tryon_remind", { p_today: today, p_hour: hour }),
-    appliedMigrations: async () => {
-      const r = await rpc<{ migrations?: unknown } | null>("banto_setup_state", {});
-      return Array.isArray(r?.migrations) ? r.migrations.filter((x): x is string => typeof x === "string") : [];
-    },
     async shopNoticeTexts(shopId, kind) {
       // 文面が読めない（DB の一時的な誤りなど）ときは既定の文面で送る。注文の知らせそのものを止めない（docs/notices.md「送るとき」）
       try {
-        const state = await rpc<{ migrations?: unknown } | null>("banto_setup_state", {});
-        if (!(Array.isArray(state?.migrations) && state.migrations.includes(NOTICE_TEXTS_MIGRATION))) return [];
         const res = await doFetch(`${base}/rest/v1/shop_notice_texts?select=kind,channel,subject,body&shop_id=eq.${encodeURIComponent(shopId)}&kind=eq.${encodeURIComponent(kind)}`, { headers });
         if (!res.ok) return [];
         return (await res.json()) as NoticeTextRow[];

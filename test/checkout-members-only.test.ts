@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { FakeStripe } from "./fake-stripe";
 import { ADDRESS, BASE, Browser, appWith, externalHosts, memberLogin, memberMail, quoteFrom } from "./helpers";
-import { CHECKOUT_MEMBERS_ONLY_MIGRATION, checkoutMembersOnly } from "../src/commerce/checkout";
+import { checkoutMembersOnly } from "../src/commerce/checkout";
 
 /** 注文は会員だけ（ショップの設定 checkout_members_only、0165）。DB の判定は test/db/checkout-members-only.test.ts */
 const disposers: (() => void)[] = [];
@@ -88,20 +88,14 @@ describe("ヘッドレス", () => {
 });
 
 describe("管理画面", () => {
-  it("会員とログインの画面に欄。保存すると settings に書き、0165 の前は出さず触れない", async () => {
+  it("会員とログインの画面に欄。保存すると settings に書く", async () => {
     const { sb, shop, app } = setup({ members_enabled: true });
     const admin = await Browser.loggedIn(app, "owner@example.com", "password-123");
     const page = `/admin/shops/${shop.id}/settings/members`;
     expect(await (await admin.get(page)).text()).toContain('name="checkout_members_only"');
-    await admin.post(`/admin/shops/${shop.id}/members`, { members_enabled: "on", checkout_members_only_present: "1", checkout_members_only: "on" });
+    await admin.post(`/admin/shops/${shop.id}/members`, { members_enabled: "on", checkout_members_only: "on" });
     expect(sb.tables.shops[0]!["settings"]).toMatchObject({ members_enabled: true, checkout_members_only: true });
-    await admin.post(`/admin/shops/${shop.id}/members`, { members_enabled: "on", checkout_members_only_present: "1" });
+    await admin.post(`/admin/shops/${shop.id}/members`, { members_enabled: "on" });
     expect(sb.tables.shops[0]!["settings"]).toMatchObject({ checkout_members_only: false });
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== CHECKOUT_MEMBERS_ONLY_MIGRATION);
-    sb.tables.shops[0]!["settings"] = { members_enabled: true, checkout_members_only: true };
-    const old = await Browser.loggedIn(appWith(sb), "owner@example.com", "password-123");
-    expect(await (await old.get(page)).text()).not.toContain('name="checkout_members_only"');
-    await old.post(`/admin/shops/${shop.id}/members`, { members_enabled: "on" });
-    expect(sb.tables.shops[0]!["settings"]).toMatchObject({ checkout_members_only: true });
   });
 });

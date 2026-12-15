@@ -28,8 +28,7 @@ import { filterFields, productFields, publicAttributes } from "../../products/fi
 import { resolveTheme } from "../../themes";
 import type { CartLine, ThemeContext } from "../../themes/types";
 import { t, tf, type MessageKey } from "../../i18n";
-import { clientIpFor, csrfGuard, formFields, getScopedCookie, mediaBaseUrl, migrationStateFor, param, publicBaseUrl, readBodyLimited, setScopedCookie, type Ctx } from "../common";
-import { migrated } from "../../db/migration-state";
+import { clientIpFor, csrfGuard, formFields, getScopedCookie, mediaBaseUrl, param, publicBaseUrl, readBodyLimited, setScopedCookie, type Ctx } from "../common";
 import { fillAppBlocks, fillArticleBlocks, fillProductBlocks } from "../../pages/blocks";
 import { bodyBlocks, type BodyBlocksDeps } from "../../content/body-blocks";
 import { ARTICLE_FIELDS_CSS, articleFieldParts, usedFieldParts } from "../../content/article-fields";
@@ -48,7 +47,7 @@ import { ipHash } from "../../members/auth";
 import type { AddressFormValues } from "../../themes/types";
 import type { CodBlock } from "../../modules/cod";
 import { loginUrlFor } from "../../members/return-path";
-import { ADDRESS_FIELDS, PROVIDERS, checkoutMembersOnly, freeBasesOf, choiceAvailable, komojuTypesOf, parsePaymentChoice, returnOrigins, PREFECTURES, couponNotice, createQuote, discountCart, openQuote, paymentSetup, placeOrder, reserveLimits, priceCart, providerAvailable, recheckQuote, shippingSummary, type Confirmation, type PaymentSetup, type Provider, openStatusToken, sealStatusToken, withQueryParam, consentCollected, MEMBER_ADDRESS_MIGRATION } from "../../commerce/checkout";
+import { ADDRESS_FIELDS, PROVIDERS, checkoutMembersOnly, freeBasesOf, choiceAvailable, komojuTypesOf, parsePaymentChoice, returnOrigins, PREFECTURES, couponNotice, createQuote, discountCart, openQuote, paymentSetup, placeOrder, reserveLimits, priceCart, providerAvailable, recheckQuote, shippingSummary, type Confirmation, type PaymentSetup, type Provider, openStatusToken, sealStatusToken, withQueryParam, consentCollected } from "../../commerce/checkout";
 import { bindScope, checkoutMember, customerCookieName, customerPrefill, customerSession, members, membersEnabled, rememberOrderAfterLogin } from "./members";
 import { orderLink, orderNumberParam, orderPageUrl } from "../../orders/lookup";
 import { guestOrderLookup } from "../order-lookup";
@@ -638,30 +637,25 @@ async function listingData(s: ShopScope, q: { categories: CategoryRow[]; categor
   const empty: ProductListPage = { items: [], total: 0, totalCapped: false, limit: STORE_PAGE_SIZE, offset: 0, nextOffset: null, nextCursor: null };
   const [page, facets] = await Promise.all([searchable ? s.sf.productPage(s.shop, query, q.categories, { cursor: q.after, listing: true, ...(q.count ? { count: true } : {}) }) : Promise.resolve(empty), s.sf.productFacets(s.shop, q.categories)]);
   if (!page) return null;
-  // 0150 の前は、使えた絞り込み（最初のタグ）だけを選んでいることにする（画面と URL を一覧の中身と合わせる）
-  // ブランドは 0058 からの p_brand なので、どの DB でも効く
-  const base: ListFilter = page.filtersIgnored ? { tags: f.tags.slice(0, 1), ...(f.vendor ? { vendor: f.vendor } : {}), ...(f.sale ? { sale: true } : {}) } : f;
-  // 0153・0184 の前は、その絞り込みを選んでいないことにする
-  const used: ListFilter = { ...(page.optionsIgnored ? { ...base, options: undefined } : base), ...(page.saleIgnored ? { sale: undefined } : {}), ...(page.attrsIgnored || page.filtersIgnored ? { attrs: undefined } : {}) };
-  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, sale: used.sale, attrs: used.attrs, audience: used.audience, q: q.q };
+  const cond = { category: q.category?.slug, tags: f.tags, priceMin: f.priceMin, priceMax: f.priceMax, options: f.options, vendor: f.vendor, sale: f.sale, attrs: f.attrs, audience: f.audience, q: q.q };
   // ページ送りは並べ方を保つ。canonical（path）は並べ方を外す（並べ替えただけの同じ一覧を別のページにしない）
   const link = (cursor: string | null) => listUrl(s.ctx.shopPath, { ...cond, sort: q.sort, after: cursor });
   const path = q.top && !q.after ? "" : listUrl("", cond);
-  const tag = used.tags[0];
+  const tag = f.tags[0];
   return {
     page,
     facets,
     categories: q.categories,
     ...(q.category ? { category: q.category } : {}),
     ...(tag ? { tag } : {}),
-    filter: used,
+    filter: f,
     ...(facets.price_max !== undefined ? { priceRange: { max: facets.price_max } } : {}),
     optionFacets: optionFacetsOf(facets.options, (k) => optionLabel(optionNamesOf(s.shop.option_names), k)),
     vendors: facets.brands ?? [],
     // 絞り込みに使う独自項目の候補（0187。表示名は項目の定義から、定義の順）
-    attrFacets: attrFacetsOf(facets.attrs, filterFields(productFields(s.shop.settings)), used.attrs),
+    attrFacets: attrFacetsOf(facets.attrs, filterFields(productFields(s.shop.settings)), f.attrs),
     // セール中の商品が 1 つも無ければ、選んでいるとき以外は欄を出さない（既定のテーマ・Liquid の collection.filters で同じ）
-    ...(facets.sale !== undefined && (facets.sale > 0 || used.sale) ? { saleCount: facets.sale } : {}),
+    ...(facets.sale !== undefined && (facets.sale > 0 || f.sale) ? { saleCount: facets.sale } : {}),
     ...(q.q ? { q: q.q } : {}),
     ...(q.after ? { after: q.after } : {}),
     ...(q.sort ? { sort: q.sort } : {}),
@@ -1656,8 +1650,6 @@ async function saveAddressMode(c: Ctx, s: ShopScope, member?: { hasAddress: bool
   if (!s.ctx.membersEnabled || !s.ctx.member) return null;
   const m = member === undefined ? await checkoutMember(c, s) : member;
   if (!m || m.hasAddress === null) return null;
-  const state = migrationStateFor(c, c.get("adapters").config.get("SUPABASE_URL") ?? "");
-  if (!state || !(await migrated(state, MEMBER_ADDRESS_MIGRATION))) return null;
   return m.hasAddress ? "ask" : "auto";
 }
 

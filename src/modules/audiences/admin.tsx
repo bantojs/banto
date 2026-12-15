@@ -11,8 +11,6 @@ import { moduleEnabled } from "../registry";
 import { customerFields, type CustomerField } from "../../customers/fields";
 import { describeAudience } from "../../members/audience";
 import { audiencesCacheKey } from "../../routes/audience-render";
-import { migrated } from "../../db/migration-state";
-import { LIST_EXCLUDE_MIGRATION } from "../../storefront/list-filter";
 import { NotSavedNotice, failCode, updateShop } from "../../routes/admin/shop-save";
 
 /**
@@ -154,8 +152,8 @@ audiencesAdmin.get("/", requireOwner, async (c: AdminContext) => {
   const rows = await owner(c).db.from<AudienceRow>("audiences").select("id,name,condition,updated_at", { eq: { shop_id: shop.id }, order: "name.asc", limit: 200 });
   const labels = Object.fromEntries(customerFields(shop.settings).map((f) => [f.key, f.label]));
   const fl = FLASH[c.req.query("flash") ?? ""];
-  // 0190: ふつうの一覧に混ぜない条件（当てる前は欄を出さない）
-  const listReady = rows.length > 0 && (await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, LIST_EXCLUDE_MIGRATION));
+  // 0190: ふつうの一覧に混ぜない条件（条件が 1 つも無ければ欄を出さない）
+  const listReady = rows.length > 0;
   const excluded = listExcludeOf(shop.settings);
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("aud.title")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("modules.title"), href: `/admin/shops/${shop.id}/modules` }, { label: t("aud.title") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "modules", here: "audiences" }}>
@@ -229,7 +227,6 @@ export function listExcludeOf(settings: Record<string, unknown> | null | undefin
 audiencesAdmin.post("/list-exclude", requireOwner, async (c: AdminContext) => {
   const shop = await scope(c);
   if (!shop) return c.notFound();
-  if (!(await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, LIST_EXCLUDE_MIGRATION))) return c.redirect(base(shop));
   const f = (await c.req.parseBody()) as Record<string, string | File>;
   // このショップの条件だけ（DB のトリガーも確かめる）。並びは条件の一覧の順
   const rows = await owner(c).db.from<{ id: string }>("audiences").select("id", { eq: { shop_id: shop.id }, order: "name.asc", limit: 200 });

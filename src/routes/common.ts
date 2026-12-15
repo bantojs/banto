@@ -2,7 +2,6 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../app";
 import { t } from "../i18n";
 import { createDbClient } from "../db/client";
-import type { MigrationStateDeps } from "../db/migration-state";
 import { canonicalIp, relayIps } from "../commerce/checkout";
 import { HTTPException } from "hono/http-exception";
 import { STOREFRONT_CACHE_TTL, StorefrontData, storefrontCacheTtl, type PublicShop } from "../storefront/data";
@@ -272,12 +271,6 @@ export function mediaBaseUrl(c: Ctx): string {
   if (configured && configured !== `${publicBaseUrl(c)}/media`) return configured;
   const shopDomain = shopDomainOfRequest(c.req.raw);
   return shopDomain ? `https://${shopDomain}/media` : configured || `${publicBaseUrl(c)}/media`;
-}
-
-/** migrated() に渡す anon の DbClient とキャッシュ（anon キーが無ければ null = 新しいマイグレーションの機能は出さない） */
-export function migrationStateFor(c: Ctx, url: string): MigrationStateDeps | null {
-  const anonKey = c.get("adapters").config.get("SUPABASE_ANON_KEY");
-  return anonKey ? { db: createDbClient({ url, anonKey, fetch: c.get("deps").fetch }), cache: c.get("adapters").cache } : null;
 }
 
 /** AI 用 API がお問い合わせの返事を知らせるための材料（0061。サイトの秘密が無ければ null = 返事の操作は 503） */
