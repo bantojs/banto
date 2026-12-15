@@ -75,6 +75,18 @@ async function buy(t: ReturnType<typeof setup>, b: Browser) {
 }
 
 describe("サーバーから送る（管理画面 → 購入 → 取り消し）", () => {
+  it("連携の画面では GA4 のサーバー送信の送信先を変えさせない・消させない（GA4 の画面へ回す。0195）", async () => {
+    const t = setup();
+    const admin = await Browser.loggedIn(t.app, "owner@example.com", "password-123");
+    await admin.post(`/admin/shops/${t.shop.id}/modules/ga4/mp`, { api_secret: "SeCrEt_1234567" });
+    const ep = t.sb.tables.hook_endpoints.find((r) => String(r["url"]).endsWith("/plugins/ga4_mp"))!;
+    const ga4Page = `/admin/shops/${t.shop.id}/modules/ga4#mp`;
+    expect((await admin.post(`/admin/shops/${t.shop.id}/hooks/${String(ep["id"])}`, { name: "x", events: "order.created" })).headers.get("location")).toBe(ga4Page);
+    expect((await admin.post(`/admin/shops/${t.shop.id}/hooks/${String(ep["id"])}/delete`, {})).headers.get("location")).toBe(ga4Page);
+    const still = t.sb.tables.hook_endpoints.find((r) => r["id"] === ep["id"])!;
+    expect(still).toMatchObject({ enabled: true, events: ["order.created", "order.cancelled"] });
+  });
+
   it("API シークレットを保存すると purchase をサーバーから送り、完了画面のタグは purchase を送らない", async () => {
     const t = setup();
     const admin = await Browser.loggedIn(t.app, "owner@example.com", "password-123");

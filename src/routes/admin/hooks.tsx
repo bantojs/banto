@@ -7,6 +7,7 @@ import { endpointSecret, signHookPayload, signPluginTicket } from "../../hooks/s
 import { asciiHookUrl, blockedHookTarget, externalHookUrl } from "../../hooks/target";
 import { ConnectConfirm, ConnectionCard, connectable, connectionOf, registerConnectRoutes, signingSecretFor } from "./connect";
 import { bundledPluginIdFromUrl, findBundledPlugin } from "../../plugins";
+import { GA4_MP_PLUGIN } from "../../modules/ga4/mp";
 import { t, tf, type MessageKey } from "../../i18n";
 import { EventChips, EventPicker, ScopeList, eventLabel } from "./purposes";
 import { formatDateTime } from "../../i18n/time";
@@ -390,6 +391,13 @@ hooks.post("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
   }
 });
 
+/**
+ * GA4 のサーバー送信（同梱プラグイン ga4_mp、0193）の送信先は GA4 の画面だけが付け外しする。ここで止める・消す・出来事を外すと、
+ * ブラウザは purchase を送らない（settings.analytics.mp）まま、どこからも購入が送られなくなるため（0195 の見直し）
+ */
+const gaOnly = (endpoint: { url: string }): boolean => bundledPluginIdFromUrl(endpoint.url) === GA4_MP_PLUGIN;
+const ga4Page = (shopId: string) => `/admin/shops/${shopId}/modules/ga4#mp`;
+
 async function loadEndpoint(c: AdminContext): Promise<{ shop: NonNullable<Awaited<ReturnType<typeof loadShop>>>; endpoint: EndpointRow } | null> {
   const { db } = owner(c);
   const shop = await loadShop(c, param(c, "shopId"), "integrations");
@@ -537,6 +545,7 @@ hooks.post("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =
   if (!data) return c.text(t("hooks.not_found"), 404);
   const { db } = owner(c);
   const { shop, endpoint } = data;
+  if (gaOnly(endpoint)) return c.redirect(ga4Page(shop.id));
   const base = `/admin/shops/${shop.id}/hooks/${endpoint.id}`;
   const events = await eventsFromBody(c);
   const f = await formFields(c);
@@ -660,6 +669,7 @@ hooks.post("/:shopId/hooks/:endpointId/retry", requireOwner, async (c: AdminCont
 hooks.post("/:shopId/hooks/:endpointId/delete", requireOwner, async (c: AdminContext) => {
   const data = await loadEndpoint(c);
   if (!data) return c.text(t("hooks.not_found"), 404);
+  if (gaOnly(data.endpoint)) return c.redirect(ga4Page(data.shop.id));
   const { db } = owner(c);
   await db.from("hook_endpoints").delete({ id: data.endpoint.id, shop_id: data.shop.id });
   return c.redirect(`/admin/shops/${data.shop.id}/hooks?flash=deleted`);

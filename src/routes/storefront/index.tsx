@@ -637,26 +637,25 @@ async function listingData(s: ShopScope, q: { categories: CategoryRow[]; categor
   const empty: ProductListPage = { items: [], total: 0, totalCapped: false, limit: STORE_PAGE_SIZE, offset: 0, nextOffset: null, nextCursor: null };
   const [page, facets] = await Promise.all([searchable ? s.sf.productPage(s.shop, query, q.categories, { cursor: q.after, listing: true, ...(q.count ? { count: true } : {}) }) : Promise.resolve(empty), s.sf.productFacets(s.shop, q.categories)]);
   if (!page) return null;
-  const used: ListFilter = f;
-  const cond = { category: q.category?.slug, tags: used.tags, priceMin: used.priceMin, priceMax: used.priceMax, options: used.options, vendor: used.vendor, sale: used.sale, attrs: used.attrs, audience: used.audience, q: q.q };
+  const cond = { category: q.category?.slug, tags: f.tags, priceMin: f.priceMin, priceMax: f.priceMax, options: f.options, vendor: f.vendor, sale: f.sale, attrs: f.attrs, audience: f.audience, q: q.q };
   // ページ送りは並べ方を保つ。canonical（path）は並べ方を外す（並べ替えただけの同じ一覧を別のページにしない）
   const link = (cursor: string | null) => listUrl(s.ctx.shopPath, { ...cond, sort: q.sort, after: cursor });
   const path = q.top && !q.after ? "" : listUrl("", cond);
-  const tag = used.tags[0];
+  const tag = f.tags[0];
   return {
     page,
     facets,
     categories: q.categories,
     ...(q.category ? { category: q.category } : {}),
     ...(tag ? { tag } : {}),
-    filter: used,
+    filter: f,
     ...(facets.price_max !== undefined ? { priceRange: { max: facets.price_max } } : {}),
     optionFacets: optionFacetsOf(facets.options, (k) => optionLabel(optionNamesOf(s.shop.option_names), k)),
     vendors: facets.brands ?? [],
     // 絞り込みに使う独自項目の候補（0187。表示名は項目の定義から、定義の順）
-    attrFacets: attrFacetsOf(facets.attrs, filterFields(productFields(s.shop.settings)), used.attrs),
+    attrFacets: attrFacetsOf(facets.attrs, filterFields(productFields(s.shop.settings)), f.attrs),
     // セール中の商品が 1 つも無ければ、選んでいるとき以外は欄を出さない（既定のテーマ・Liquid の collection.filters で同じ）
-    ...(facets.sale !== undefined && (facets.sale > 0 || used.sale) ? { saleCount: facets.sale } : {}),
+    ...(facets.sale !== undefined && (facets.sale > 0 || f.sale) ? { saleCount: facets.sale } : {}),
     ...(q.q ? { q: q.q } : {}),
     ...(q.after ? { after: q.after } : {}),
     ...(q.sort ? { sort: q.sort } : {}),

@@ -805,19 +805,14 @@ export interface PlaceOrderDeps {
   setup: PaymentSetup;
 }
 
-/** 注文は会員だけ（0165、ショップの設定 checkout_members_only）。DB の reserve_stock も会員でない予約を断る */
-export const CHECKOUT_MEMBERS_ONLY_MIGRATION = "0165_checkout_members_only";
-
 /**
+ * 注文は会員だけ（0165、ショップの設定 checkout_members_only）。DB の reserve_stock も会員でない予約を断る。
  * 購入手続きにログイン（会員）が要るショップか。会員機能が ON で checkout_members_only が true のとき（DB の banto_checkout_members_only と同じ）。
  * 会員の登録はログインのときにその場で作るので、「会員登録が必須」と同じ
  */
 export function checkoutMembersOnly(settings: Record<string, unknown> | null | undefined): boolean {
   return settings?.["members_enabled"] === true && settings?.["checkout_members_only"] === true;
 }
-
-/** 会員の注文のお届け先を既定の住所に写す（0159）。レジの「保存します」「次回も使う」は当ててから出す */
-export const MEMBER_ADDRESS_MIGRATION = "0159_member_address_from_order";
 
 export interface PlaceOrderInput {
   shop: PublicShop;

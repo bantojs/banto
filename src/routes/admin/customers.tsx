@@ -851,7 +851,7 @@ customers.post("/:shopId/customers/:customerId/line-consent/withdraw", requireOw
   const { db } = owner(c);
   const shopId = param(c, "shopId");
   const shop = await loadShop(c, shopId, "customers");
-  if (!shop) return c.text(t("shop.not_found"), 404);
+  if (!shop || !UUID_RE.test(param(c, "customerId"))) return c.text(t("shop.not_found"), 404);
   await db.rpc("customer_line_marketing_consent_withdraw", { p_shop_id: shopId, p_customer_id: param(c, "customerId") });
   return c.redirect(`${customerPath(shopId, param(c, "customerId"))}?flash=line_consent_withdrawn`);
 });
