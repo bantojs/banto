@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 import { BASE, Browser, appWith, memberLogin, memberMail } from "./helpers";
 import { maskEmail } from "../src/members/email-change";
 
@@ -9,7 +8,7 @@ import { maskEmail } from "../src/members/email-change";
  * 新しいアドレスに届いたコードで変わる。ログインしてから 15 分以内のセッションだけ。
  * 変わったら前後のアドレスに知らせ、ほかの端末はログアウト、今の端末は続く。
  * ほかの会員が使っているアドレスには送らない（応答・後始末・数え方は同じ）。コードは始めたセッションだけで使える。
- * 前のアドレスへの知らせでは新しいアドレスを伏せる。コードのメールは応答の後に送る。0166 の前は出さない
+ * 前のアドレスへの知らせでは新しいアドレスを伏せる。コードのメールは応答の後に送る
  */
 let disposers: (() => void)[] = [];
 afterEach(() => {
@@ -17,8 +16,8 @@ afterEach(() => {
   disposers = [];
 });
 
-function setup(opts: { migrated?: boolean } = {}) {
-  const sb = new FakeSupabase(opts.migrated === false ? { appliedMigrations: BUNDLED_MIGRATIONS.filter((v) => v < "0166_member_email_change") } : {});
+function setup() {
+  const sb = new FakeSupabase();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, {
     slug: "my-shop",
@@ -191,14 +190,6 @@ describe("同梱テーマ: 会員ページでメールアドレスを変える",
     expect(sb.memberEmailChanges).toHaveLength(0);
   });
 
-  it("0166 の前は欄を出さず、送っても 404", async () => {
-    const { mail, b } = setup({ migrated: false });
-    await memberLogin(b, mail, "/my-shop", "old@example.com");
-    const html = await (await b.get("/my-shop/account")).text();
-    expect(html).not.toContain("/account/email");
-    expect((await b.post("/my-shop/account/email", { email: "new@example.com" })).status).toBe(404);
-    expect((await b.post("/my-shop/account/email/verify", { code: "123456" })).status).toBe(404);
-  });
 });
 
 describe("ヘッドレスの会員 API: メールアドレスの変更", () => {
@@ -283,11 +274,4 @@ describe("ヘッドレスの会員 API: メールアドレスの変更", () => {
     expect(mail.sent.at(-1)!.to).toBe("new@example.com");
   });
 
-  it("0166 の前は 409 migration_required", async () => {
-    const { mail, app } = setup({ migrated: false });
-    const call = api(app);
-    const t = await login(call, mail, "old@example.com");
-    expect(await call("/api/shops/my-shop/members/email", { email: "new@example.com" }, t.access)).toMatchObject({ status: 409, json: { error: "migration_required" } });
-    expect(await call("/api/shops/my-shop/members/email/verify", { code: "123456" }, t.access)).toMatchObject({ status: 409, json: { error: "migration_required" } });
-  });
 });

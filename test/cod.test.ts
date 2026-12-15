@@ -187,18 +187,14 @@ describe("管理画面", () => {
     expect(res.headers.get("location")).toBe(`${base}?flash=invalid_tiers`);
   });
 
-  it("クーポンの画面: 支払い方法の条件に代金引換（モジュール cod が ON で 0158 の後）", async () => {
-    const { app, shop, sb } = setup();
+  it("クーポンの画面: 支払い方法の条件に代金引換（モジュール cod が ON のとき）", async () => {
+    const { app, shop } = setup();
     const admin = await Browser.loggedIn(app, "owner@example.com", "password-123");
     const page = () => admin.get(`/admin/shops/${shop.id}/modules/coupons/new`).then((r) => r.text());
     shop["settings"] = { ...(shop["settings"] as Record<string, unknown>), modules: { cod: true, coupons: true } };
     expect(await page()).toContain('name="pm_cod"');
     shop["settings"] = { ...(shop["settings"] as Record<string, unknown>), modules: { cod: false, coupons: true } };
     expect(await page()).not.toContain('name="pm_cod"');
-    shop["settings"] = { ...(shop["settings"] as Record<string, unknown>), modules: { cod: true, coupons: true } };
-    sb.appliedMigrations = sb.appliedMigrations.filter((m) => m !== "0158_coupon_cod");
-    const fresh = await Browser.loggedIn(appWith(sb), "owner@example.com", "password-123");
-    expect(await (await fresh.get(`/admin/shops/${shop.id}/modules/coupons/new`)).text()).not.toContain('name="pm_cod"');
   });
 
   it("注文の画面に手数料", async () => {

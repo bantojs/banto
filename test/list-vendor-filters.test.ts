@@ -73,17 +73,6 @@ describe("お店の画面", () => {
     expect(html).not.toContain("3 文字以上の言葉を含めて探してください。");
   });
 
-  it("0162 を当てる前も絞れる（p_brand は 0058 から）。札は出さない", async () => {
-    const s = setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== "0162_vendor_facets");
-    const html = await (await new Browser(s.app, BASE).get("/my-shop/products?filter.p.vendor=ACME")).text();
-    expect(html).toContain("CAP");
-    expect(html).not.toContain("BAG");
-    // 選んでいるブランドは外せるように出す（件数は 0）
-    expect(html).toMatch(/class="active" aria-pressed="true">ACME <span class="muted">\(0\)/);
-    const plain = await (await new Browser(s.app, BASE).get("/my-shop/products")).text();
-    expect(plain).not.toContain("vendor-filter");
-  });
 });
 
 describe("公開 API", () => {

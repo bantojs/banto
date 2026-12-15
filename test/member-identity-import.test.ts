@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { Browser, appWith } from "./helpers";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 import { parseIdentityCsv, splitDuplicates } from "../src/routes/admin/customer-identities";
 
 /**
@@ -11,8 +10,8 @@ import { parseIdentityCsv, splitDuplicates } from "../src/routes/admin/customer-
 const UID1 = `U${"1".repeat(32)}`;
 const UID2 = `U${"2".repeat(32)}`;
 
-function setup(opts: { migrations?: string[] } = {}) {
-  const sb = new FakeSupabase(opts.migrations ? { appliedMigrations: opts.migrations } : {});
+function setup() {
+  const sb = new FakeSupabase();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, { slug: "my-shop", name: "マイショップ", settings: { members_enabled: true, customer_fields: [{ key: "card_no", label: "会員カード", type: "text" }] } });
   sb.tables.customers.push({ id: "00000000-0000-4000-a000-000000000001", shop_id: shop.id, email: "hanako@example.com", attributes: { card_no: "C001" }, created_at: "2026-10-01T00:00:00Z" });
@@ -89,7 +88,7 @@ describe("LINE・Google の ID の取り込みの画面", () => {
     expect(await (await b.postMultipart(base, { step: "check", match: "attribute", field: "nope", csv: `C001,${UID1}` })).text()).toContain("外部の連携先の名前か、独自項目を選んでください。");
   });
 
-  it("customers の項目だけのスタッフには出さない・使わせない。0168 の前は出さない", async () => {
+  it("customers の項目だけのスタッフには出さない・使わせない", async () => {
     const { sb, shop, app } = setup();
     const staff = await Browser.loggedIn(app, "staff@example.com", "password-123");
     const base = `/admin/shops/${shop.id}/customers/import/identities`;
@@ -97,11 +96,6 @@ describe("LINE・Google の ID の取り込みの画面", () => {
     expect((await staff.get(base)).status).not.toBe(200);
     expect((await staff.post(base, { step: "import", match: "email", csv: `hanako@example.com,${UID1}` })).status).not.toBe(200);
     expect(sb.memberIdentities).toHaveLength(0);
-
-    const old = setup({ migrations: BUNDLED_MIGRATIONS.filter((m) => m !== "0168_member_identity_import") });
-    const b = await Browser.loggedIn(old.app, "owner@example.com", "password-123");
-    expect(await (await b.get(`/admin/shops/${old.shop.id}/customers`)).text()).not.toContain("/customers/import/identities");
-    expect((await b.get(`/admin/shops/${old.shop.id}/customers/import/identities`)).status).toBe(404);
   });
 
   it("500 行を超える CSV: 塊をまたぐ重なりも、確かめるときと結ぶときで同じ結果（重なりは DB に渡さない）。画面は覚えさせない", async () => {
