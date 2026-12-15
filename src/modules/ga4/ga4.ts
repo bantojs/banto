@@ -88,8 +88,9 @@ const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").re
  * gtag は既定で page_location と page_referrer に URL を丸ごと送るので、券を持った人ならできる操作（取りやめ・照会）を GA4 を読める人に渡さない）。
  * utm_* など分析に使う値は残す
  */
-export const GA4_SCRUB_PARAMS = ["s", "t", "c", "token", "preview_token", "cart", "code", "state", "email", "amazonCheckoutSessionId"] as const;
-const GA4_CONFIG_SCRUB = `function bantoScrub(h){try{var u=new URL(h);${JSON.stringify(GA4_SCRUB_PARAMS)}.forEach(function(k){u.searchParams.delete(k)});return u.href}catch(e){return ""}}`;
+// 外す名前は文字のまま書く（値から JS を組み立てない）
+const GA4_CONFIG_SCRUB =
+  'function bantoScrub(h){try{var u=new URL(h);["s","t","c","token","preview_token","cart","code","state","email","amazonCheckoutSessionId"].forEach(function(k){u.searchParams.delete(k)});return u.href}catch(e){return ""}}';
 
 export function ga4Tags(id: string, events: readonly ShopEvent[], opts: { serverPurchase?: boolean } = {}): HeadTag[] {
   const calls = events
