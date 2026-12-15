@@ -2,7 +2,7 @@
  * KOMOJU の支払い方法ごとの手数料（shops.settings.payment_fees、0170。メンテナの決定 2026-11-23、docs/plugins.md「KOMOJU」）。
  *   GET/POST /admin/shops/:shopId/payment-fees
  * 決まりの形は代引き手数料（settings.cod）と同じ（一律 / 金額の段）。確定の前に DB が同じ決まりで確かめる（reservation_payment_fee_check）。
- * 項目 settings（代引きの設定と同じ）。0170 を当てるまで出さない
+ * 項目 settings（代引きの設定と同じ）
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";

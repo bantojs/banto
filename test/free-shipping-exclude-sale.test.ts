@@ -61,8 +61,8 @@ describe("送料無料とセール商品（0183）", () => {
       free_over_by_audience: [{ label: "ゴールド", free_over_jpy: 1, exclude_sale: true }],
     });
     const choices = [{ id: GOLD, name: "ゴールド" }];
-    expect(audienceFreeRulesFromForm({ aud_0: GOLD, aud_over_0: "1", aud_excl_0: "on" }, choices, [], true)).toEqual([{ audience_id: GOLD, free_over_jpy: 1, label: null, exclude_sale: true }]);
-    // 欄を出していない（0183 の前）なら今の印のまま
-    expect(audienceFreeRulesFromForm({ aud_0: GOLD, aud_over_0: "1" }, choices, [{ audience_id: GOLD, free_over_jpy: 5, label: null, exclude_sale: true }], false)[0]!.exclude_sale).toBe(true);
+    expect(audienceFreeRulesFromForm({ aud_0: GOLD, aud_over_0: "1", aud_excl_0: "on" }, choices, [])).toEqual([{ audience_id: GOLD, free_over_jpy: 1, label: null, exclude_sale: true }]);
+    // 印を外して保存すれば外れる
+    expect(audienceFreeRulesFromForm({ aud_0: GOLD, aud_over_0: "1" }, choices, [{ audience_id: GOLD, free_over_jpy: 5, label: null, exclude_sale: true }])[0]!.exclude_sale).toBe(false);
   });
 });

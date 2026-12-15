@@ -19,7 +19,6 @@ import { owner, param, type AdminContext } from "./context";
 import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
 
-export const IDENTITY_IMPORT_MIGRATION = "0168_member_identity_import";
 /** 1 回の取り込みの上限（行・バイト）。DB には 500 行ずつ渡す */
 export const IDENTITY_IMPORT_MAX_ROWS = 5000;
 export const IDENTITY_IMPORT_MAX_BYTES = 1024 * 1024;

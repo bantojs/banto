@@ -37,7 +37,7 @@ interface PriceRuleRow {
   starts_at: string | null;
   ends_at: string | null;
   enabled: boolean;
-  /** 0188: セール品（通常価格のある SKU）には使わない。当てる前の行には無い */
+  /** 0188: セール品（通常価格のある SKU）には使わない */
   exclude_sale?: boolean;
 }
 

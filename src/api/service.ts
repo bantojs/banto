@@ -321,14 +321,8 @@ export class ApiService {
       p_offset: q.offset ?? 0,
     });
   productGet = (ref: { id?: string; slug?: string }) => this.call<Record<string, unknown>>("api_product_get", { p_product_id: ref.id ?? null, p_slug: ref.slug ?? null });
-  productCreate = async (values: Record<string, unknown>) => {
-    await this.requireAudienceFields(values);
-    return this.call<Record<string, unknown>>("api_product_create", { p_values: values });
-  };
-  productUpdate = async (id: string, values: Record<string, unknown>) => {
-    await this.requireAudienceFields(values);
-    return this.call<Record<string, unknown>>("api_product_update", { p_product_id: id, p_values: values });
-  };
+  productCreate = (values: Record<string, unknown>) => this.call<Record<string, unknown>>("api_product_create", { p_values: values });
+  productUpdate = (id: string, values: Record<string, unknown>) => this.call<Record<string, unknown>>("api_product_update", { p_product_id: id, p_values: values });
   /**
    * 項目の定義（0145）。product = 商品の項目（products:read / write）、customer = 会員の項目（customers:read / write）。
    * 読み取りは 0169 から書き込みのスコープでも、会員は customers:links でも（DB の api_field_defs_get）。
@@ -345,12 +339,7 @@ export class ApiService {
     return { fields: kind === "product" ? productFields({ product_fields: r.fields }) : customerFields({ customer_fields: r.fields }) };
   };
   /** 会員の条件の一覧（products:read、0144。モジュール audiences が ON のショップだけ） */
-  audiencesList = async () => {
-    return this.call<{ items: { id: string; name: string; product_usable: boolean }[] }>("api_audiences_list", {});
-  };
-  /** 会員の条件の欄（0144）は、当てていない DB では黙って捨てられるので先に断る */
-  private async requireAudienceFields(values: Record<string, unknown>): Promise<void> {
-  }
+  audiencesList = () => this.call<{ items: { id: string; name: string; product_usable: boolean }[] }>("api_audiences_list", {});
   skuCreate = (productId: string, values: Record<string, unknown>) => this.call<Record<string, unknown>>("api_sku_create", { p_product_id: productId, p_values: values });
   skuUpdate = (skuId: string, values: Record<string, unknown>) => this.call<Record<string, unknown>>("api_sku_update", { p_sku_id: skuId, p_values: values });
   categoriesList = () => this.call<Record<string, unknown>[]>("api_categories_list", {});

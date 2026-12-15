@@ -3,7 +3,7 @@ import { FakeSupabase } from "./fake-supabase";
 import { FakeStripe } from "./fake-stripe";
 import { BASE, Browser, WEBHOOK_SECRET, appWith, checkout, externalHosts } from "./helpers";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
-import { cancellable, payable, paidAndActive, shippable, unpaid, PAYMENT_STATUS_MIGRATION } from "../src/orders/payment";
+import { cancellable, payable, paidAndActive, shippable, unpaid } from "../src/orders/payment";
 import { receiptAvailable } from "../src/modules/receipt/data";
 
 /** お支払いの状態（0156）。DB の判定（制約・取り消し・集計・hooks）は test/db/order-payment-status.test.ts */
@@ -43,7 +43,6 @@ describe("判定（src/orders/payment.ts）", () => {
     // 0156 より前の行（列が無い）は入金済み
     expect([unpaid(legacy), paidAndActive(legacy), receiptAvailable(legacy)]).toEqual([false, true, true]);
     expect(receiptAvailable(shippedUnpaid)).toBe(false);
-    expect(PAYMENT_STATUS_MIGRATION).toBe("0156_order_payment_status");
   });
 });
 
@@ -97,7 +96,7 @@ describe("AI 用 API", () => {
     return raw;
   }
 
-  it("入金を記録・未入金の取り消しは返金しない。0156 を当てる前は 409", async () => {
+  it("入金を記録・未入金の取り消しは返金しない", async () => {
     const { sb, stripe, shop, order, app } = await setup();
     const raw = await token(sb, shop.id);
     const call = (path: string, body?: unknown) => app.request(`${BASE}/api/v1${path}`, { method: "POST", headers: { authorization: `Bearer ${raw}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -111,13 +110,6 @@ describe("AI 用 API", () => {
     expect(two.order["status"]).toBe("cancelled");
     expect(two.stripe.refunds).toEqual([]);
     expect(stripe.refunds).toEqual([]);
-
-    const old = await setup();
-    old.sb.appliedMigrations = old.sb.appliedMigrations.filter((m) => m !== PAYMENT_STATUS_MIGRATION);
-    const raw3 = await token(old.sb, old.shop.id);
-    // 当てた版の一覧は 60 秒覚えるので、新しいアプリ（キャッシュが空）で確かめる
-    const fresh = appWith(old.sb, {}, undefined, old.stripe);
-    expect((await fresh.request(`${BASE}/api/v1/orders/${String(old.order["id"])}/payment`, { method: "POST", headers: { authorization: `Bearer ${raw3}` } })).status).toBe(409);
   });
 });
 

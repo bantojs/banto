@@ -6,11 +6,6 @@
 import type { MessageKey } from "../i18n";
 import type { ShopPerm } from "../routes/admin/access";
 
-/** 代金引換（0157_mod_cod）。src/modules/cod の COD_MIGRATION と同じ */
-export const COD_MIGRATION = "0157_mod_cod";
-/** 会員へのお知らせ（0155_mod_member_news） */
-export const MEMBER_NEWS_MIGRATION = "0155_mod_member_news";
-
 /** 「機能を追加」の画面のまとまり（並びもこの順） */
 export const MODULE_CATEGORIES = ["orders", "catalog", "members", "marketing", "support", "content", "integrations"] as const;
 export type ModuleCategory = (typeof MODULE_CATEGORIES)[number];

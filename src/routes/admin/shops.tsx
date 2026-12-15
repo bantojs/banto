@@ -907,7 +907,6 @@ const FIELD_TYPE_LABEL: Record<FieldType, MessageKey> = { text: "fields.type_tex
 const FIELD_VIS_LABEL: Record<FieldVisibility, MessageKey> = { public: "fields.vis_public", card: "fields.vis_card", private: "fields.vis_private" };
 
 function FieldsPage(props: { shop: ShopRow; access: ShopAccess | undefined; kind: "product" | "customer"; flash: ReturnType<typeof flash> }) {
-  // お店の一覧の絞り込みに使う（0187）の欄。当てる前は出さない
   const { shop } = props;
   const product = props.kind === "product";
   const title = t(product ? "fields.title" : "customer_fields.title");
@@ -1189,7 +1188,7 @@ shops.post("/:shopId/shipping", requireOwner, async (c: AdminContext) => {
     const v = int(f[`pref_${p}`]);
     if (v !== null) by[p] = v;
   }
-  // 会員の条件ごとの送料無料（0171）: 欄を出したときだけ書き換える（0171 の前は今の決まりを保つ）
+  // 会員の条件ごとの送料無料（0171）: 欄を出したときだけ書き換える（会員の条件が無い・読めないときは今の決まりを保つ）
   const currentCfg = parseShippingSettings((shop.settings ?? {})["shipping"]);
   const current = currentCfg.free_over_by_audience;
   const rules = audienceFreeRulesFromForm(f, await audienceChoices(c, shop), current);

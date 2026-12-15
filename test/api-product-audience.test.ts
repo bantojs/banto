@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, MemoryStorage, appWith } from "./helpers";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
-import { AUDIENCE_API_MIGRATION } from "../src/members/audience";
 
 /** 商品の会員限定の AI 用 API（0144、docs/ai-access.md §18）。判定と形の本物の検査は test/db/api-product-audience.test.ts */
 
@@ -53,19 +52,6 @@ describe("REST /api/v1", () => {
     expect(JSON.stringify(await r.json())).toMatch(/module_disabled: .*audience: null/);
   });
 
-  it("0144 が当たるまでは会員の条件の欄と GET /audiences を 409 migration_required（黙って捨てない）。ほかの欄の更新はそのまま", async () => {
-    const s = await setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== AUDIENCE_API_MIGRATION);
-    for (const body of [{ audience: "VIP" }, { audience_mode: "buy" }, { audience_hide: false }]) {
-      const r = await s.rest("PATCH", `/products/${s.product.id}`, body);
-      expect(r.status).toBe(409);
-      expect(await r.json()).toMatchObject({ error: { code: "migration_required" } });
-    }
-    expect((await s.rest("POST", "/products", { slug: "new", name: "new", audience: "VIP" })).status).toBe(409);
-    expect((await s.rest("GET", "/audiences")).status).toBe(409);
-    expect(s.product["audience_id"] ?? null).toBeNull();
-    expect((await s.rest("PATCH", `/products/${s.product.id}`, { name: "T2" })).status).toBe(200);
-  });
 });
 
 describe("MCP /mcp", () => {

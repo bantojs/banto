@@ -9,9 +9,6 @@ export const KOMOJU_API_BASE = "https://komoju.com/api/v1";
 /** KOMOJU の決済ページの期限の上限（秒）。既定もこの値 */
 export const KOMOJU_SESSION_MAX_SECONDS = 86_400;
 
-/** お支払いに戻る（予約に決済ページの ID を残す、src/commerce/payment-resume.ts） */
-export const PAYMENT_RESUME_MIGRATION = "0180_payment_resume";
-
 /** コンビニ払いは支払いまで日数がかかるため、予約 TTL は長めに取る（設定で変更可） */
 export const KOMOJU_DEFAULT_RESERVATION_HOURS = 72;
 

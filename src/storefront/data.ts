@@ -867,13 +867,13 @@ export interface ProductFacets {
   tags: { tag: string; count: number }[];
   /** カテゴリーの id → 公開中の商品の数（子孫を含む） */
   categories: Record<string, number>;
-  /** 公開の一覧に出る商品のいちばん高い一覧の価格（価格の欄の上限）。0150 から。無い（undefined）なら 0150 の前 */
+  /** 公開の一覧に出る商品のいちばん高い一覧の価格（価格の欄の上限）。0150 */
   price_max?: number | null;
-  /** 選択肢の鍵 × 値ごとの在庫のある公開の商品の数（0153 から。無ければ 0153 の前） */
+  /** 選択肢の鍵 × 値ごとの在庫のある公開の商品の数（0153） */
   options?: { key: string; value: string; count: number }[];
-  /** ブランドごとの公開の商品の数（多い順に 100 まで。0162 から。無ければ 0162 の前） */
+  /** ブランドごとの公開の商品の数（多い順に 100 まで。0162） */
   brands?: { brand: string; count: number }[];
-  /** セール中の公開の商品の数（0184 から。無ければ 0184 の前） */
+  /** セール中の公開の商品の数（0184） */
   sale?: number;
   /** 絞り込みに使う独自項目の鍵 × 値ごとの公開の商品の数（0187 から。鍵ごとに多い順に 50 まで） */
   attrs?: { key: string; value: string; count: number }[];

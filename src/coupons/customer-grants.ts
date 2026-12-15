@@ -4,8 +4,6 @@
  */
 import { ISO_TIMESTAMP, UUID_RE, decodeCursor, encodeCursor } from "../util/cursor";
 
-export const CUSTOMER_COUPONS_MIGRATION = "0191_customer_coupon_grants";
-
 /** 表示の状態: DB の status に「期限切れ」「キャンペーンが止まっている」を足したもの */
 export const CUSTOMER_COUPON_STATES = ["available", "held", "used", "revoked", "expired", "inactive"] as const;
 export type CustomerCouponState = (typeof CUSTOMER_COUPON_STATES)[number];

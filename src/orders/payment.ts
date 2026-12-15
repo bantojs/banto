@@ -4,8 +4,6 @@
  * 今までの注文はすべて paid。未入金の注文（代金引換など）は発送の後に入金されることもある。判定の正は DB（cancel_order・order_payment_record）
  */
 
-export const PAYMENT_STATUS_MIGRATION = "0156_order_payment_status";
-
 export interface OrderPaymentState {
   status: string;
   payment_status?: string | null;

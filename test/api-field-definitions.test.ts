@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, MemoryStorage, appWith } from "./helpers";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
-import { FIELD_DEFS_MIGRATION } from "../src/products/fields";
 
 /** 商品・会員の項目の定義の AI 用 API（0145、docs/ai-access.md §19）。形の本物の検査は test/db/api-field-definitions.test.ts */
 
@@ -40,15 +39,6 @@ describe("REST /api/v1", () => {
     expect(JSON.stringify(await bad.json())).toMatch(/invalid_fields:not_array/);
   });
 
-  it("0145 が当たるまでは 409 migration_required", async () => {
-    const s = await setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== FIELD_DEFS_MIGRATION);
-    for (const [m, p] of [["GET", "/product-fields"], ["PUT", "/product-fields"], ["GET", "/customer-fields"]] as const) {
-      const r = await s.rest(m, p, m === "PUT" ? { fields: [] } : undefined);
-      expect(r.status).toBe(409);
-      expect(await r.json()).toMatchObject({ error: { code: "migration_required" } });
-    }
-  });
 });
 
 describe("MCP /mcp", () => {
