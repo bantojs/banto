@@ -949,6 +949,7 @@ export const ja = {
   "hooks.receives_title": "受け取っている出来事",
   "hooks.danger": "外す",
   "hooks.delete_hint": "外すと、このアプリへの知らせが止まります。つないだアプリなら、トークン・接続・アプリが置いたデータ（レビューなど）も消えます。",
+  "hooks.ga4_mp_managed": "この送信先は GA4 の画面で入れる・外す（API シークレットと一緒に）ものです。止めるときは GA4 の画面から:",
   "hooks.delete_confirm": "この連携を外しますか？（トークン・接続・アプリが置いたデータも消えます）",
   "hooks.next_retry": "次は {time}",
   "hooks.retry_selected": "選んだ配信を送り直す",

@@ -84,11 +84,11 @@ export function ga4Params(e: ShopEvent): Record<string, unknown> {
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
 /**
- * GA4 に渡す URL から、Banto が URL に載せる券を外す（完了画面の ?s=・お問い合わせ・会員のログインのリンクの ?t=・?c=・token。
+ * GA4 に渡す URL から、Banto が URL に載せる券を外す（完了画面の ?s=・お問い合わせ・会員のログインのリンクの ?t=・?c=・token、テーマのプレビューの preview_token・ヘッドレスのカートの cart・ログインの戻りの code・state・Amazon Pay の戻りなど。
  * gtag は既定で page_location と page_referrer に URL を丸ごと送るので、券を持った人ならできる操作（取りやめ・照会）を GA4 を読める人に渡さない）。
  * utm_* など分析に使う値は残す
  */
-export const GA4_SCRUB_PARAMS = ["s", "t", "c", "token"] as const;
+export const GA4_SCRUB_PARAMS = ["s", "t", "c", "token", "preview_token", "cart", "code", "state", "email", "amazonCheckoutSessionId"] as const;
 const GA4_CONFIG_SCRUB = `function bantoScrub(h){try{var u=new URL(h);${JSON.stringify(GA4_SCRUB_PARAMS)}.forEach(function(k){u.searchParams.delete(k)});return u.href}catch(e){return ""}}`;
 
 export function ga4Tags(id: string, events: readonly ShopEvent[], opts: { serverPurchase?: boolean } = {}): HeadTag[] {

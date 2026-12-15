@@ -36,7 +36,7 @@ describe("ga4Params（src/modules/ga4/ga4.ts）", () => {
 });
 
 describe("GA4 に渡す URL（0195）", () => {
-  it("Banto が URL に載せる券（s・t・c・token）を page_location・page_referrer から外し、utm などは残す", () => {
+  it("Banto が URL に載せる券（s・t・c・token・preview_token・cart など）を page_location・page_referrer から外し、utm などは残す", () => {
     const inline = ga4Tags("G-TEST1234", []).find((t) => t.kind === "inline-script");
     const code = inline && "code" in inline ? inline.code : "";
     expect(code).toContain("page_location:bantoScrub(location.href)");
@@ -47,6 +47,8 @@ describe("GA4 に渡す URL（0195）", () => {
     expect(scrub("https://shop.example/checkout/done?s=SECRET&utm_source=x")).toBe("https://shop.example/checkout/done?utm_source=x");
     expect(scrub("https://shop.example/inquiries/open?t=T1")).toBe("https://shop.example/inquiries/open");
     expect(scrub("https://shop.example/account/login?c=C&t=T&token=X&gclid=G")).toBe("https://shop.example/account/login?gclid=G");
+    expect(scrub("https://shop.example/?preview_theme=V&preview_token=P&utm_source=x")).toBe("https://shop.example/?preview_theme=V&utm_source=x");
+    expect(scrub("https://shop.example/a/cart/load?cart=K")).toBe("https://shop.example/a/cart/load");
     expect(scrub("")).toBe("");
   });
 });

@@ -99,7 +99,7 @@ stripeWebhook.post("/", async (c: Ctx) => {
     // 通知なら、ふつうの確定の道を通す（接続先を変えた直後の通知。返金の道へ進めると、同じ通知のもう 1 本の確定と並んで注文と返金の
     // 両方が起きうる）。アカウントだけでなく決済ページの ID も合わせるので、前のアカウントの持ち主が自分で作った決済ページ
     // （metadata を真似たもの）や、ほかの接続済みアカウントはこの道に入らない
-    if (expected !== event.account && !(await bantoSession(c, url, db, reservationId, shopId, event.account, session.id))) {
+    if (expected !== event.account && !(await bantoSession(db, reservationId, shopId, event.account, session.id))) {
       // 運営者が決済の途中で接続先を変えたときに起きる。確定はしない（別の接続済みアカウントの支払いで、このショップの予約を
       // 注文にさせない）。このショップの予約への支払い済みの通知なら、その支払いを支払われたアカウントで返金する（支払い済み・注文なし・
       // 返金なしにしない）。予約の無い支払い（同じアカウントでほかのソフトが作った Checkout など）には触らない。
@@ -174,7 +174,7 @@ function invalidUuid(e: unknown): boolean {
 }
 
 /** 0189: 通知の決済ページが、Banto がこの予約のために通知のアカウントで作ったものか（0189 の前・残っていない・ID の形が違うなら false） */
-async function bantoSession(c: Ctx, url: string, db: PrivilegedDb, reservationId: string, shopId: string, account: string, sessionId: unknown): Promise<boolean> {
+async function bantoSession(db: PrivilegedDb, reservationId: string, shopId: string, account: string, sessionId: unknown): Promise<boolean> {
   if (typeof sessionId !== "string" || !sessionId) return false;
   try {
     const r = await db.reservationStripeSession(reservationId, shopId);

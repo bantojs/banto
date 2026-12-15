@@ -948,6 +948,7 @@ export const en: Record<MessageKey, string> = {
   "hooks.receives_title": "Events it receives",
   "hooks.danger": "Remove",
   "hooks.delete_hint": "Removing stops notifications to this app. For a connected app, its token, connection and the data it stored (such as reviews) are deleted too.",
+  "hooks.ga4_mp_managed": "This destination is turned on and off (together with its API secret) on the GA4 page. To stop it, use the GA4 page:",
   "hooks.delete_confirm": "Remove this integration? (Its token, connection and stored data are deleted too.)",
   "hooks.next_retry": "next at {time}",
   "hooks.retry_selected": "Retry selected deliveries",
