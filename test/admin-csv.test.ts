@@ -49,6 +49,35 @@ describe("CSV の書き出しの列と範囲", () => {
     expect(lines(picked)).toEqual(["注文番号,メール,品番", "1001,c1001@example.com,TEE-M x2 / TEE-L x1"]);
   });
 
+  it("注文: 取引明細（トラン）は明細・送料・手数料を 1 行ずつ。金額を足すと合計、税額は税率ごとの内訳と同じ", async () => {
+    const { sb, shop, app, base } = setup();
+    const id = "00000000-0000-4000-b000-000000001003";
+    // 明細 6000 + 3200（値引き 200）、送料 800（送料無料のクーポンで 800 引き）、代引き手数料 330 → 合計 6000 + 3000 + 0 + 330 = 9330
+    sb.tables.orders.push({ id, shop_id: shop.id, number: 1003, status: "paid", total_jpy: 9330, shipping_jpy: 800, discount_jpy: 1000, fee_jpy: 330, shipping_tax_rate: 10, customer_id: "00000000-0000-4000-c000-000000000001", customer_email: "c@example.com", customer_name: "客", shipping_address: {}, payment_provider: "cod", payment_ref: null, tags: [], created_at: new Date(Date.now() + 1000).toISOString() });
+    const skus = sb.tables.skus.filter((k) => k["shop_id"] === shop.id);
+    const m = skus.find((k) => k["code"] === "TEE-M")!;
+    const l = skus.find((k) => k["code"] === "TEE-L")!;
+    m["gtin"] = "4900000000001";
+    sb.tables.order_items.push(
+      { id: "oi-3", order_id: id, shop_id: shop.id, sku_id: m["id"], qty: 2, unit_price_jpy: 3000, discount_jpy: 0, tax_rate: 10 },
+      { id: "oi-4", order_id: id, shop_id: shop.id, sku_id: l["id"], qty: 1, unit_price_jpy: 3200, discount_jpy: 200, tax_rate: 10 },
+    );
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const csv = lines(await (await b.get(`${base}/orders.csv?preset=txn&q=%231003`)).text());
+    expect(csv[0]).toBe("注文番号,日時,状態,決済,入金,会員ID,行番号,行の種類,品番,JAN,商品名,バリエーション,ブランド,カテゴリー,単価,数量,金額（値引き前）,値引き,金額（税込）,税率,うち消費税,金額（税抜）");
+    const rows = csv.slice(1).filter((r) => r.startsWith("1003,")).map((r) => r.split(","));
+    expect(rows.map((r) => r[7])).toEqual(["item", "item", "shipping", "fee"]);
+    expect(rows[0]!.slice(8, 10)).toEqual(["TEE-M", "4900000000001"]);
+    expect(rows[2]!.slice(16, 19)).toEqual(["800", "800", "0"]);
+    const net = rows.reduce((n, r) => n + Number(r[18]), 0);
+    expect(net).toBe(9330);
+    // 10% 対象 9330 → 消費税 848（切り捨て）を行に割り振る
+    expect(rows.reduce((n, r) => n + Number(r[20]), 0)).toBe(848);
+    // 注文ごとの単位では取引明細の列を捨てる
+    const perOrder = lines(await (await b.get(`${base}/orders.csv?col=number&col=txn_net&q=%231003`)).text());
+    expect(perOrder[0]).toBe("注文番号");
+  });
+
   it("範囲「すべて」は条件を外した URL へ。書き出しの値は残す", async () => {
     const { app, base } = setup();
     const b = await Browser.loggedIn(app, "owner@example.com", "password-123");

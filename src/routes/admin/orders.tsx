@@ -17,6 +17,8 @@ import { actorHeader } from "../../audit";
 import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
 import { orderTaxBreakdown } from "../../commerce/tax";
+import { transactionLines, type TxnLine } from "../../orders/transactions";
+import { optionLabel, optionNamesOf, type OptionNames } from "../../products/option-names";
 import { moduleEnabled } from "../../modules/registry";
 import { RECEIPT_MODULE, adminReceipt } from "../../modules/receipt/admin";
 import { receiptAvailable } from "../../modules/receipt/data";
@@ -79,13 +81,28 @@ interface OrderListRow extends OrderRow {
 /** CSV に入れる注文の上限（一覧と同じ条件の新しい順）。それより多いときは条件で絞る。全件のバックアップは docs/backup.md */
 const CSV_MAX_ORDERS = 2000;
 
-/** 書き出しの 1 行（注文ごと: item は null、明細ごと: その明細） */
+/** 書き出しの 1 行（注文ごと: item は null、明細ごと: その明細、取引明細: line がその行・商品の行なら item も） */
 interface OrderCsvRow {
   o: OrderListRow;
   items: OrderItemRow[];
   item: OrderItemRow | null;
-  ctx: { skuById: Map<string, SkuRow>; productName: Map<string, string> };
+  line?: TxnLine<OrderItemRow> | null;
+  ctx: { skuById: Map<string, SkuRow>; productName: Map<string, string>; product?: Map<string, TxnProduct>; categoryName?: Map<string, string>; optionNames?: OptionNames };
 }
+interface TxnProduct {
+  id: string;
+  name: string;
+  brand?: string | null;
+  category_id?: string | null;
+}
+const TXN_TYPE_LABEL: Record<TxnLine["type"], MessageKey> = { item: "csvx.txn_item", shipping: "csvx.txn_shipping", fee: "csvx.txn_fee", discount: "csvx.txn_discount" };
+const txnSku = (r: OrderCsvRow) => (r.line?.item?.sku_id ? r.ctx.skuById.get(r.line.item.sku_id) : undefined);
+const txnProduct = (r: OrderCsvRow) => {
+  const sku = txnSku(r);
+  return sku ? r.ctx.product?.get(sku.product_id) : undefined;
+};
+/** 取引明細の列の値（line が無い = 注文ごと・明細ごとの書き出しでは空） */
+const txn = (f: (l: TxnLine<OrderItemRow>, r: OrderCsvRow) => unknown) => (r: OrderCsvRow) => (r.line ? f(r.line, r) : "");
 const addr = (r: OrderCsvRow, k: string) => ((r.o.shipping_address ?? {}) as Record<string, unknown>)[k];
 const itemCode = (r: OrderCsvRow, i: OrderItemRow) => (i.sku_id ? r.ctx.skuById.get(i.sku_id)?.code : undefined) ?? i.item_name ?? i.sku_id ?? "";
 const itemProduct = (r: OrderCsvRow, i: OrderItemRow) => {
@@ -107,6 +124,7 @@ const ORDER_CSV_COLUMNS: CsvColumn<OrderCsvRow>[] = [
   { key: "payment_status", label: "入金", group: "csvx.g_amounts", value: (r) => (unpaid(r.o) ? "unpaid" : "paid") },
   { key: "coupon", label: "クーポン", group: "csvx.g_amounts", value: (r) => (r.o.discounts ?? []).map((d) => d.code).filter(Boolean).join(" ") },
   { key: "name", label: "氏名", group: "csvx.g_customer", pii: true, value: (r) => r.o.customer_name },
+  { key: "customer_id", label: "会員ID", group: "csvx.g_order", value: (r) => r.o.customer_id ?? "" },
   { key: "email", label: "メール", group: "csvx.g_customer", pii: true, value: (r) => r.o.customer_email },
   { key: "phone", label: "電話", group: "csvx.g_customer", pii: true, value: (r) => addr(r, "phone") },
   { key: "postal_code", label: "郵便番号", group: "csvx.g_address", pii: true, value: (r) => addr(r, "postal_code") },
@@ -114,11 +132,40 @@ const ORDER_CSV_COLUMNS: CsvColumn<OrderCsvRow>[] = [
   { key: "city", label: "市区町村", group: "csvx.g_address", pii: true, value: (r) => addr(r, "city") },
   { key: "line1", label: "番地", group: "csvx.g_address", pii: true, value: (r) => addr(r, "line1") },
   { key: "line2", label: "建物", group: "csvx.g_address", pii: true, value: (r) => addr(r, "line2") },
-  { key: "sku", label: "品番", group: "csvx.g_items", value: (r) => (r.item ? itemCode(r, r.item) : r.items.map((i) => `${itemCode(r, i)} x${i.qty}`).join(" / ")) },
-  { key: "product", label: "商品", group: "csvx.g_items", value: (r) => (r.item ? itemProduct(r, r.item) : r.items.map((i) => itemProduct(r, i)).join(" / ")) },
-  { key: "qty", label: "数量", group: "csvx.g_items", value: (r) => (r.item ? r.item.qty : r.items.reduce((n, i) => n + i.qty, 0)) },
+  { key: "sku", label: "品番", group: "csvx.g_items", units: ["order", "item"], value: (r) => (r.item ? itemCode(r, r.item) : r.items.map((i) => `${itemCode(r, i)} x${i.qty}`).join(" / ")) },
+  { key: "product", label: "商品", group: "csvx.g_items", units: ["order", "item"], value: (r) => (r.item ? itemProduct(r, r.item) : r.items.map((i) => itemProduct(r, i)).join(" / ")) },
+  { key: "qty", label: "数量", group: "csvx.g_items", units: ["order", "item"], value: (r) => (r.item ? r.item.qty : r.items.reduce((n, i) => n + i.qty, 0)) },
   { key: "unit_price", label: "単価", group: "csvx.g_items", units: ["item"], value: (r) => r.item?.unit_price_jpy ?? "" },
-  { key: "subtotal", label: "小計", group: "csvx.g_items", value: (r) => (r.item ? r.item.unit_price_jpy * r.item.qty : r.items.reduce((n, i) => n + i.unit_price_jpy * i.qty, 0)) },
+  { key: "subtotal", label: "小計", group: "csvx.g_items", units: ["order", "item"], value: (r) => (r.item ? r.item.unit_price_jpy * r.item.qty : r.items.reduce((n, i) => n + i.unit_price_jpy * i.qty, 0)) },
+  // 取引明細（トラン）: 明細・送料・手数料を 1 行ずつ。値引きの後の金額を足すと注文の合計、税額を税率ごとに足すと注文の税の内訳（src/orders/transactions.ts）
+  { key: "line_no", label: "行番号", group: "csvx.g_txn", units: ["txn"], value: txn((l) => l.no) },
+  { key: "line_type", label: "行の種類", group: "csvx.g_txn", units: ["txn"], value: txn((l) => l.type) },
+  { key: "line_type_label", label: "行の種類（表示）", group: "csvx.g_txn", units: ["txn"], value: txn((l) => t(TXN_TYPE_LABEL[l.type])) },
+  { key: "txn_sku", label: "品番", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? itemCode(r, l.item) : "")) },
+  { key: "txn_gtin", label: "JAN", group: "csvx.g_txn", units: ["txn"], value: txn((_l, r) => txnSku(r)?.gtin ?? "") },
+  { key: "txn_product", label: "商品名", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? (l.item.item_name ?? txnProduct(r)?.name ?? "") : t(TXN_TYPE_LABEL[l.type]))) },
+  { key: "txn_variant", label: "バリエーション", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? (l.item.item_variant ?? txnSku(r)?.name ?? "") : "")) },
+  {
+    key: "txn_options",
+    label: "選択肢",
+    group: "csvx.g_txn",
+    units: ["txn"],
+    value: txn((_l, r) =>
+      Object.entries(txnSku(r)?.options ?? {})
+        .map(([k, v]) => `${optionLabel(r.ctx.optionNames ?? {}, k)}=${v}`)
+        .join(" / "),
+    ),
+  },
+  { key: "txn_brand", label: "ブランド", group: "csvx.g_txn", units: ["txn"], value: txn((_l, r) => txnProduct(r)?.brand ?? "") },
+  { key: "txn_category", label: "カテゴリー", group: "csvx.g_txn", units: ["txn"], value: txn((_l, r) => { const id = txnProduct(r)?.category_id; return id ? (r.ctx.categoryName?.get(id) ?? "") : ""; }) },
+  { key: "txn_unit_price", label: "単価", group: "csvx.g_txn", units: ["txn"], value: txn((l) => (l.item ? l.item.unit_price_jpy : l.gross_jpy)) },
+  { key: "txn_qty", label: "数量", group: "csvx.g_txn", units: ["txn"], value: txn((l) => (l.item ? l.item.qty : 1)) },
+  { key: "txn_gross", label: "金額（値引き前）", group: "csvx.g_txn", units: ["txn"], value: txn((l) => l.gross_jpy) },
+  { key: "txn_discount", label: "値引き", group: "csvx.g_txn", units: ["txn"], value: txn((l) => l.discount_jpy) },
+  { key: "txn_net", label: "金額（税込）", group: "csvx.g_txn", units: ["txn"], value: txn((l) => l.net_jpy) },
+  { key: "txn_tax_rate", label: "税率", group: "csvx.g_txn", units: ["txn"], value: txn((l) => l.tax_rate ?? "") },
+  { key: "txn_tax", label: "うち消費税", group: "csvx.g_txn", units: ["txn"], value: txn((l) => l.tax_jpy ?? "") },
+  { key: "txn_net_ex_tax", label: "金額（税抜）", group: "csvx.g_txn", units: ["txn"], value: txn((l) => (l.tax_jpy === null ? l.net_jpy : l.net_jpy - l.tax_jpy)) },
   { key: "shipped_at", label: "発送日時", group: "csvx.g_shipping", value: (r) => (r.o.shipped_at ? formatDateTime(r.o.shipped_at) : "") },
   { key: "carrier", label: "配送業者", group: "csvx.g_shipping", value: (r) => (r.o.tracking_carrier ? carrierLabel(r.o.tracking_carrier) : "") },
   { key: "tracking_number", label: "送り状番号", group: "csvx.g_shipping", value: (r) => r.o.tracking_number ?? "" },
@@ -129,6 +176,7 @@ const ORDER_CSV_PRESETS: Record<string, CsvPreset> = {
   accounting: { label: "csvx.p_accounting", cols: ["number", "date", "status", "payment", "payment_ref", "total", "shipping", "discount", "fee", "payment_status", "coupon"], unit: "order" },
   shipping: { label: "csvx.p_shipping", cols: ["number", "name", "phone", "postal_code", "state", "city", "line1", "line2", "sku", "qty", "tracking_number"], unit: "order" },
   sold: { label: "csvx.p_sold", cols: ["number", "date", "sku", "product", "qty", "unit_price", "subtotal"], unit: "item" },
+  txn: { label: "csvx.p_txn", cols: ["number", "date", "status", "payment", "payment_status", "customer_id", "line_no", "line_type", "txn_sku", "txn_gtin", "txn_product", "txn_variant", "txn_brand", "txn_category", "txn_unit_price", "txn_qty", "txn_gross", "txn_discount", "txn_net", "txn_tax_rate", "txn_tax", "txn_net_ex_tax"], unit: "txn" },
 };
 /** 一覧の条件の名前（「すべて」で外すもの） */
 const ORDER_CONDITIONS = ["q", "status", "tag", "payment", "paid", "from", "to", "min", "max", "sort"] as const;
@@ -333,7 +381,7 @@ orders.get("/:shopId/orders", requireOwner, async (c: AdminContext) => {
         </table>
       )}
       <Pager base={listHref} next={page.next} paged={Boolean(after)} />
-      <CsvExportPanel kind="orders" action={`/admin/shops/${shop.id}/orders.csv`} params={params} columns={ORDER_CSV_COLUMNS} units={[{ key: "order", label: "csvx.u_order" }, { key: "item", label: "csvx.u_item" }]} presets={ORDER_CSV_PRESETS} limit={CSV_MAX_ORDERS} />
+      <CsvExportPanel kind="orders" action={`/admin/shops/${shop.id}/orders.csv`} params={params} columns={ORDER_CSV_COLUMNS} units={[{ key: "order", label: "csvx.u_order" }, { key: "item", label: "csvx.u_item" }, { key: "txn", label: "csvx.u_txn" }]} presets={ORDER_CSV_PRESETS} limit={CSV_MAX_ORDERS} />
     </AdminLayout>,
   );
 });
@@ -343,7 +391,7 @@ orders.get("/:shopId/orders.csv", requireOwner, async (c: AdminContext) => {
   const shopId = param(c, "shopId");
   const shop = await loadShop(c, shopId, "orders");
   if (!shop) return c.text(t("shop.not_found"), 404);
-  const choice = readCsvChoice(c, ORDER_CSV_COLUMNS, ["order", "item"], ORDER_CSV_PRESETS);
+  const choice = readCsvChoice(c, ORDER_CSV_COLUMNS, ["order", "item", "txn"], ORDER_CSV_PRESETS);
   // 範囲「すべて」: 条件を外した URL へ
   const all = stripConditions(c, `/admin/shops/${shopId}/orders.csv`, ORDER_CONDITIONS);
   if (all) return c.redirect(all);
@@ -354,18 +402,26 @@ orders.get("/:shopId/orders.csv", requireOwner, async (c: AdminContext) => {
   const { db } = owner(c);
   // 明細と SKU は CSV に入る注文の分だけ（ショップ全体を読むと 1,000 行で欠ける）
   const items = await selectIn<OrderItemRow>(db, "order_items", "*", shopId, "order_id", rows.map((o) => o.id));
-  const skus = await selectIn<SkuRow>(db, "skus", "id,code,name,product_id", shopId, "id", items.map((i) => i.sku_id).filter((id): id is string => Boolean(id)));
+  const isTxn = choice?.unit === "txn";
+  // 取引明細は JAN・選択肢も（列を選んだかで読み分けない。SKU の行は CSV の注文の分だけ）
+  const skus = await selectIn<SkuRow>(db, "skus", isTxn ? "id,code,name,product_id,gtin,options" : "id,code,name,product_id", shopId, "id", items.map((i) => i.sku_id).filter((id): id is string => Boolean(id)));
   const skuById = new Map(skus.map((s) => [s.id, s]));
   const itemsByOrder = new Map<string, OrderItemRow[]>();
   for (const i of items) itemsByOrder.set(i.order_id, [...(itemsByOrder.get(i.order_id) ?? []), i]);
   if (choice) {
     // 列と範囲を選んだ書き出し（メンテナの決定 2026-11-09）。商品名は明細の列を選んだときだけ読む
-    const wantsProduct = choice.cols.some((col) => col.key === "product");
-    const products = wantsProduct ? await selectIn<{ id: string; name: string } & Record<string, unknown>>(db, "products", "id,name", shopId, "id", skus.map((k) => k.product_id)) : [];
+    const wantsProduct = choice.cols.some((col) => ["product", "txn_product", "txn_brand", "txn_category"].includes(col.key));
+    const products = wantsProduct ? await selectIn<TxnProduct & Record<string, unknown>>(db, "products", isTxn ? "id,name,brand,category_id" : "id,name", shopId, "id", [...new Set(skus.map((k) => k.product_id))]) : [];
     const productName = new Map(products.map((p) => [p.id, p.name]));
-    const ctx = { skuById, productName };
-    const csvRows: OrderCsvRow[] =
-      choice.unit === "item"
+    const wantsCategory = choice.cols.some((col) => col.key === "txn_category");
+    const categories = wantsCategory ? await selectIn<{ id: string; name: string } & Record<string, unknown>>(db, "categories", "id,name", shopId, "id", [...new Set(products.map((p) => p.category_id).filter((id): id is string => Boolean(id)))]) : [];
+    const ctx: OrderCsvRow["ctx"] = { skuById, productName, product: new Map(products.map((p) => [p.id, p])), categoryName: new Map(categories.map((k) => [k.id, k.name])), optionNames: optionNamesOf(shop.option_names) };
+    const csvRows: OrderCsvRow[] = isTxn
+      ? rows.flatMap((o): OrderCsvRow[] => {
+          const its = itemsByOrder.get(o.id) ?? [];
+          return transactionLines(o, its, shop.settings).map((line) => ({ o, items: its, item: line.item, line, ctx }));
+        })
+      : choice.unit === "item"
         ? rows.flatMap((o): OrderCsvRow[] => {
             const its = itemsByOrder.get(o.id) ?? [];
             return its.length > 0 ? its.map((item) => ({ o, items: its, item, ctx })) : [{ o, items: its, item: null, ctx }];
