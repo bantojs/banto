@@ -1042,6 +1042,7 @@ export const ja = {
   "csvx.txn_shipping": "送料",
   "csvx.txn_fee": "手数料",
   "csvx.txn_discount": "値引き",
+  "csvx.txn_adjustment": "調整（合計との差）",
   "csvx.p_accounting": "会計用",
   "csvx.p_shipping": "発送用",
   "csvx.p_sold": "売れた商品",

@@ -7,8 +7,8 @@ const settings = { tax_rate: 10, tax_rate_reduced: 8 };
 const total = (o: TxnOrder, items: TxnItem[]) => items.reduce((n, i) => n + i.qty * i.unit_price_jpy, 0) + (o.shipping_jpy ?? 0) + (o.fee_jpy ?? 0) - (o.discount_jpy ?? 0);
 
 function check(o: TxnOrder, items: TxnItem[]) {
-  const lines = transactionLines(o, items, settings);
-  expect(lines.reduce((n, l) => n + l.net_jpy, 0)).toBe(total(o, items));
+  const lines = transactionLines({ total_jpy: total(o, items), ...o }, items, settings);
+  expect(lines.reduce((n, l) => n + l.net_jpy, 0)).toBe(o.total_jpy ?? total(o, items));
   for (const g of orderTaxBreakdown({ ...o, items }, settings)) {
     expect(lines.filter((l) => l.tax_rate === g.rate).reduce((n, l) => n + (l.tax_jpy ?? 0), 0)).toBe(g.tax_jpy);
   }
@@ -33,9 +33,29 @@ describe("取引明細", () => {
     expect(lines).toEqual([expect.objectContaining({ type: "item", tax_rate: 10, tax_jpy: 100 })]);
   });
 
-  it("明細に割り当てられていない値引き（古い注文）は値引きの行に、税は付けない", () => {
-    const lines = check({ shipping_jpy: 500, discount_jpy: 1000 }, [{ qty: 1, unit_price_jpy: 5000, tax_rate: 10 }]);
-    expect(lines.at(-1)).toMatchObject({ type: "discount", net_jpy: -500, tax_rate: null, tax_jpy: null });
+  it("明細に割り当てられていない値引き（古い注文）は税率ごとの値引きの行に。値引きの前の行の税額はその行の金額どおり", () => {
+    const lines = check({ shipping_jpy: 500, discount_jpy: 1000, shipping_tax_rate: 10 }, [
+      { qty: 1, unit_price_jpy: 1080, tax_rate: 8 },
+      { qty: 1, unit_price_jpy: 1100, tax_rate: 10 },
+    ]);
+    expect(lines.map((l) => l.type)).toEqual(["item", "item", "shipping", "discount", "discount"]);
+    expect(lines[0]).toMatchObject({ net_jpy: 1080, tax_jpy: 80 });
+    const d8 = lines.find((l) => l.type === "discount" && l.tax_rate === 8)!;
+    expect(d8.net_jpy).toBeLessThan(0);
+    expect(d8.tax_jpy).toBeLessThan(0);
+  });
+
+  it("明細の金額を超える明細の値引き（取り込んだ注文）は、超えた分を送料・値引きの行へ", () => {
+    const lines = check({ shipping_jpy: 500, discount_jpy: 1500, total_jpy: 0 }, [{ qty: 1, unit_price_jpy: 1000, discount_jpy: 1500, tax_rate: 10 }]);
+    expect(lines.map((l) => [l.type, l.net_jpy])).toEqual([["item", 0], ["shipping", 0]]);
+  });
+
+  it("すべてより大きい値引きは値引きの前の金額まで。注文の合計と部品が合わない注文は「調整」の行で合計に合わせる", () => {
+    const over = check({ shipping_jpy: 500, discount_jpy: 5000, total_jpy: 0 }, [{ qty: 1, unit_price_jpy: 1000, tax_rate: 10 }]);
+    // 値引きは値引きの前の金額まで（合計は 0 のまま、調整は要らない）
+    expect(over.map((l) => [l.type, l.net_jpy])).toEqual([["item", 1000], ["shipping", 0], ["discount", -1000]]);
+    const imported = check({ shipping_jpy: 0, total_jpy: 1200 }, [{ qty: 1, unit_price_jpy: 1100, tax_rate: 10 }]);
+    expect(imported.at(-1)).toMatchObject({ type: "adjustment", net_jpy: 100, tax_rate: null, tax_jpy: null });
   });
 
   it("端数の割り振りは税率ごとの合計に合う（四捨五入・切り上げ）", () => {

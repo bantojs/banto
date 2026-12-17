@@ -1041,6 +1041,7 @@ export const en: Record<MessageKey, string> = {
   "csvx.txn_shipping": "Shipping",
   "csvx.txn_fee": "Fee",
   "csvx.txn_discount": "Discount",
+  "csvx.txn_adjustment": "Adjustment (difference from total)",
   "csvx.p_accounting": "Accounting",
   "csvx.p_shipping": "Shipping",
   "csvx.p_sold": "Items sold",
