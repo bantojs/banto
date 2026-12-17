@@ -1340,7 +1340,7 @@ export class FakeSupabase {
         const ids = (args["p_sku_ids"] as string[]) ?? [];
         const items = this.tables.skus.filter((k) => k["shop_id"] === shopId && ids.includes(String(k["id"]))).map((k) => ({
           sku_id: k["id"], product_name: this.tables.products.find((p) => p["id"] === k["product_id"])?.["name"] ?? null, options: k["options"] ?? {},
-          ...(images ? { image_candidates: this.tables.product_images.filter((i) => i["product_id"] === k["product_id"]).sort((a, b) => Number(a["sort_order"] ?? 0) - Number(b["sort_order"] ?? 0)).map((i) => ({ options: i["options"] ?? {}, storage_key: i["storage_key"], thumb_key: i["thumb_key"] ?? null, width: i["width"] ?? null, height: i["height"] ?? null })) } : {}),
+          ...(images ? { image_candidates: this.tables.product_images.filter((i) => i["product_id"] === k["product_id"]).sort((a, b) => Number(a["sort_order"] ?? 0) - Number(b["sort_order"] ?? 0)).map((i) => ({ options: i["options"] ?? {}, storage_key: i["storage_key"], thumb_key: i["thumb_key"] ?? null })) } : {}),
         }));
         return json({ images, items });
       }

@@ -17,7 +17,7 @@ import { requireOwner } from "./auth";
 import { CarrierSelect, loadShop } from "./shops";
 import { orderTaxBreakdown } from "../../commerce/tax";
 import { transactionLines, type TxnLine } from "../../orders/transactions";
-import { ADMIN_ITEM_MEDIA, ItemThumb } from "./item-thumb";
+import { ADMIN_ITEM_MEDIA, ItemThumb, adminItemImages } from "./item-thumb";
 import { adminItemMedia } from "../../orders/item-media";
 import { migrated } from "../../db/migration-state";
 import { optionLabel, optionNamesOf, type OptionNames } from "../../products/option-names";
@@ -445,9 +445,10 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
   const items = await db.from<OrderItemRow & { tax_rate?: number | string | null }>("order_items").select("*", { eq: { order_id: orderId } });
   const skus = await selectIn<SkuRow>(db, "skus", "id,code,name", shopId, "id", items.map((i) => i.sku_id).filter((id): id is string => Boolean(id)));
   const skuById = new Map(skus.map((s) => [s.id, s]));
-  // 明細の商品名と、設定が ON なら写真（0196。項目 catalog が無くても読める）
+  // 明細の商品名と、設定が ON なら写真（0196。項目 catalog が無くても読める）。写真が OFF で品名がすべて残っていれば引かない
   const skuIds = items.map((i) => i.sku_id).filter((id): id is string => Boolean(id));
-  const media = (await migrated({ db, cache: c.get("adapters").cache }, ADMIN_ITEM_MEDIA)) ? await adminItemMedia(db, shopId, skuIds, mediaBaseUrl(c)) : null;
+  const needMedia = adminItemImages(shop.settings) || items.some((i) => !i.item_name);
+  const media = needMedia && (await migrated({ db, cache: c.get("adapters").cache }, ADMIN_ITEM_MEDIA)) ? await adminItemMedia(db, shopId, skuIds, mediaBaseUrl(c)) : null;
   const showImages = media?.images === true;
   const base = `/admin/shops/${shopId}/orders/${orderId}`;
   const addr = order.shipping_address ?? null;

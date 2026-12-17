@@ -153,6 +153,11 @@ export async function requestMedia(c: AdminContext, d: RequestDetail): Promise<A
   return (await migrated({ db, cache: c.get("adapters").cache }, ADMIN_ITEM_MEDIA)) ? adminItemMedia(db, d.shop.id, d.items.map((i) => i.sku_id), mediaBaseUrl(c)) : null;
 }
 
+const thumbOf = (m: AdminItemMedia, sku: string) => {
+  const img = m.items.get(sku)?.image;
+  return img ? <ItemThumb image={img} /> : null;
+};
+
 export function RequestPage(props: { d: RequestDetail; media?: AdminItemMedia | null; base: string; crumbs: Crumb[]; shopTabs?: ShopTabs; flash?: string; detail?: string }) {
   const { d, base } = props;
   const r = d.request;
@@ -226,7 +231,7 @@ export function RequestPage(props: { d: RequestDetail; media?: AdminItemMedia | 
         <tbody>
           {d.items.map((i) => (
             <tr>
-              {props.media?.images ? <td>{props.media.items.get(i.sku_id)?.image ? <ItemThumb image={props.media.items.get(i.sku_id)!.image!} /> : null}</td> : null}
+              {props.media?.images ? <td>{thumbOf(props.media, i.sku_id)}</td> : null}
               <td>
                 <code>{i.code ?? ""}</code>
               </td>
