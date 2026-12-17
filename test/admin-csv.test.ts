@@ -49,6 +49,71 @@ describe("CSV の書き出しの列と範囲", () => {
     expect(lines(picked)).toEqual(["注文番号,メール,品番", "1001,c1001@example.com,TEE-M x2 / TEE-L x1"]);
   });
 
+  it("注文: 取引明細（トラン）は明細・送料・手数料を 1 行ずつ。金額を足すと合計、税額は税率ごとの内訳と同じ", async () => {
+    const { sb, shop, app, base } = setup();
+    const id = "00000000-0000-4000-b000-000000001003";
+    // 明細 6000 + 3200（値引き 200）、送料 800（送料無料のクーポンで 800 引き）、代引き手数料 330 → 合計 6000 + 3000 + 0 + 330 = 9330
+    sb.tables.orders.push({ id, shop_id: shop.id, number: 1003, status: "paid", total_jpy: 9330, shipping_jpy: 800, discount_jpy: 1000, fee_jpy: 330, shipping_tax_rate: 10, customer_id: "00000000-0000-4000-c000-000000000001", customer_email: "c@example.com", customer_name: "客", shipping_address: {}, payment_provider: "cod", payment_ref: null, tags: [], created_at: new Date(Date.now() + 1000).toISOString() });
+    const skus = sb.tables.skus.filter((k) => k["shop_id"] === shop.id);
+    const m = skus.find((k) => k["code"] === "TEE-M")!;
+    const l = skus.find((k) => k["code"] === "TEE-L")!;
+    m["gtin"] = "4900000000001";
+    sb.tables.order_items.push(
+      { id: "oi-3", order_id: id, shop_id: shop.id, sku_id: m["id"], qty: 2, unit_price_jpy: 3000, discount_jpy: 0, tax_rate: 10 },
+      { id: "oi-4", order_id: id, shop_id: shop.id, sku_id: l["id"], qty: 1, unit_price_jpy: 3200, discount_jpy: 200, tax_rate: 10 },
+    );
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const csv = lines(await (await b.get(`${base}/orders.csv?preset=txn&q=%231003`)).text());
+    expect(csv[0]).toBe("注文番号,日時,状態,決済,会員ID,入金,行番号,行の種類,品番,JAN,商品名,バリエーション,ブランド,カテゴリー,単価,数量,金額（値引き前）,値引き,金額（税込）,税率,うち消費税,金額（税抜）");
+    const rows = csv.slice(1).filter((r) => r.startsWith("1003,")).map((r) => r.split(","));
+    expect(rows.map((r) => r[7])).toEqual(["item", "item", "shipping", "fee"]);
+    expect(rows[0]!.slice(8, 10)).toEqual(["TEE-M", "4900000000001"]);
+    expect(rows[2]!.slice(16, 19)).toEqual(["800", "800", "0"]);
+    const net = rows.reduce((n, r) => n + Number(r[18]), 0);
+    expect(net).toBe(9330);
+    // 10% 対象 9330 → 消費税 848（切り捨て）を行に割り振る
+    expect(rows.reduce((n, r) => n + Number(r[20]), 0)).toBe(848);
+    // 注文ごとの単位では取引明細の列を捨てる
+    const perOrder = lines(await (await b.get(`${base}/orders.csv?col=number&col=txn_net&q=%231003`)).text());
+    expect(perOrder[0]).toBe("注文番号");
+  });
+
+  it("選んだ列がその単位で 1 つも出せなければ 400（個人情報を含む今までの書き出しに落とさない）", async () => {
+    const { app, base } = setup();
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const res = await b.get(`${base}/orders.csv?col=sku&col=product&col=qty&unit=txn`);
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain("example.com");
+    expect((await b.get(`${base}/customers.csv?col=nope`)).status).toBe(400);
+    expect((await b.get(`${base}/products.csv?col=nope`)).status).toBe(400);
+  });
+
+  it("取引明細: 明細も金額も無い注文も 0 円の調整の 1 行で出す", async () => {
+    const { sb, shop, app, base } = setup();
+    sb.tables.orders.push({ id: "00000000-0000-4000-b000-000000001004", shop_id: shop.id, number: 1004, status: "paid", total_jpy: 0, shipping_jpy: 0, customer_email: "z@example.com", customer_name: "z", shipping_address: {}, payment_provider: "free", payment_ref: null, tags: [], created_at: new Date().toISOString() });
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const rows = lines(await (await b.get(`${base}/orders.csv?preset=txn&q=%231004`)).text()).slice(1).filter((r) => r.startsWith("1004,")).map((r) => r.split(","));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]![7]).toBe("adjustment");
+    expect(rows[0]![18]).toBe("0");
+  });
+
+  it("明細が 1,000 行を超えても欠けない（1 回の応答の上限で切られた分を読み直す）", async () => {
+    const { sb, shop, app, base } = setup();
+    const sku = sb.tables.skus.find((k) => k["shop_id"] === shop.id && k["code"] === "TEE-M")!;
+    const t0 = Date.now() + 5000;
+    for (let n = 0; n < 240; n++) {
+      const id = `00000000-0000-4000-b100-${String(n).padStart(12, "0")}`;
+      sb.tables.orders.push({ id, shop_id: shop.id, number: 2000 + n, status: "paid", total_jpy: 15000, shipping_jpy: 0, customer_email: "m@example.com", customer_name: "m", shipping_address: {}, payment_provider: "stripe", payment_ref: `pi_m${n}`, tags: [], created_at: new Date(t0 + n).toISOString() });
+      for (let k = 0; k < 5; k++) sb.tables.order_items.push({ id: `oi-m-${n}-${k}`, order_id: id, shop_id: shop.id, sku_id: sku["id"], qty: 1, unit_price_jpy: 3000 });
+    }
+    const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
+    const rows = lines(await (await b.get(`${base}/orders.csv?unit=item&col=number&col=sku&status=paid`)).text()).slice(1);
+    // 240 件 × 5 明細 = 1,200 行と、もとの 1001 の 2 明細
+    expect(rows.filter((r) => /^2\d{3},/.test(r))).toHaveLength(1200);
+    expect(rows.filter((r) => r.startsWith("1001,"))).toHaveLength(2);
+  });
+
   it("範囲「すべて」は条件を外した URL へ。書き出しの値は残す", async () => {
     const { app, base } = setup();
     const b = await Browser.loggedIn(app, "owner@example.com", "password-123");

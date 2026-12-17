@@ -100,8 +100,8 @@ export function orderTaxBreakdown(
   const num = (v: number | string | null | undefined) => (v === null || v === undefined || v === "" ? std : Number(v));
   const shipping = order.shipping_jpy ?? 0;
   const total = Math.max(0, order.discount_jpy ?? 0);
-  // 商品ごとの値引き（0010 の order_items.discount_jpy）。残りは送料の値引き、送料を超えた分（古い注文など）は按分
-  const itemDiscount = order.items.reduce((n, i) => n + Math.max(0, i.discount_jpy ?? 0), 0);
+  // 商品ごとの値引き（0010 の order_items.discount_jpy、その明細の金額まで）。残りは送料の値引き、送料を超えた分（古い注文など）は按分
+  const itemDiscount = order.items.reduce((n, i) => n + Math.min(Math.max(0, i.discount_jpy ?? 0), Math.max(0, i.qty * i.unit_price_jpy)), 0);
   const shippingDiscount = Math.min(shipping, Math.max(0, total - itemDiscount));
   const unallocated = Math.max(0, total - itemDiscount - shippingDiscount);
   return taxBreakdown(

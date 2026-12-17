@@ -11,6 +11,12 @@ export function isTrackingCarrier(v: unknown): v is TrackingCarrier {
   return typeof v === "string" && (TRACKING_CARRIERS as readonly string[]).includes(v);
 }
 
+/** ショップが発送で主に使う配送業者（shops.settings.default_carrier、配送の設定）。決めていなければヤマト運輸 */
+export function defaultCarrier(settings: Record<string, unknown> | null | undefined): TrackingCarrier {
+  const v = (settings ?? {})["default_carrier"];
+  return isTrackingCarrier(v) ? v : "yamato";
+}
+
 /** 区切りを外す。番号として使えなければ null */
 export function normalizeTracking(raw: string): string | null {
   const s = raw.replace(/[\s-]/g, "");

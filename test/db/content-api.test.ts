@@ -176,4 +176,19 @@ describe.skipIf(!dbAvailable)("ページと記事の AI 用 API（0083）", () =
     expect(await expectDbError(() => api("api_page_media_add", [tok, `pages/${other.shopId}/x.webp`, "/media/x.webp"]))).toMatch(/invalid_storage_key/);
     expect(await expectDbError(() => api("api_page_media_add", [read, `pages/${f.shopId}/y.webp`, "/media/y.webp"]))).toMatch(/unauthorized|scope|forbidden/);
   });
+
+  it("本文の動画（0197）: content:write でショップの id を返す。読むだけのトークン・anon / authenticated・モジュールが OFF は断る", async () => {
+    const tok = await issue(writer, f.shopId, ["content:write"]);
+    const read = await issue(writer, f.shopId, ["content:read"]);
+    expect(await api<string>("api_page_video_allow", [tok])).toBe(f.shopId);
+    expect(await expectDbError(() => api("api_page_video_allow", [read]))).toMatch(/unauthorized|scope|forbidden/);
+    expect(await expectDbError(() => asUser(f.ownerId, (c) => c.query("select api_page_video_allow($1)", [tok])))).toMatch(/permission denied/);
+    expect(await expectDbError(() => asAnon((c) => c.query("select api_page_video_allow($1)", [tok])))).toMatch(/permission denied/);
+    await getPool().query(`update shops set settings = jsonb_set(settings, '{modules}', '{"pages": false, "blog": false}'::jsonb) where id = $1`, [f.shopId]);
+    try {
+      expect(await expectDbError(() => api("api_page_video_allow", [tok]))).toMatch(/module_disabled/);
+    } finally {
+      await getPool().query(`update shops set settings = jsonb_set(settings, '{modules}', '{"pages": true, "blog": true}'::jsonb) where id = $1`, [f.shopId]);
+    }
+  });
 });

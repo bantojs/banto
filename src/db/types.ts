@@ -177,6 +177,10 @@ export interface OrderItemRow {
   /** 取り込んだ時点の品名・バリエーション（0023。通常の注文では null） */
   item_name?: string | null;
   item_variant?: string | null;
+  /** この明細の値引き（0010） */
+  discount_jpy?: number | null;
+  /** 確定した時点の税率（0017） */
+  tax_rate?: number | string | null;
 }
 
 /** クーポンのキャンペーン（0010_coupons.sql） */

@@ -42,7 +42,8 @@ export interface CsvChoice<R> {
 
 /**
  * URL の値 → 書き出しの選び方。col も preset も無ければ null（今までの書き出し）。
- * units の最初が既定の単位。知らない列・その単位で出せない列は捨てる
+ * units の最初が既定の単位。知らない列・その単位で出せない列は捨てる。
+ * 列を選んだのに 1 つも残らなければ cols が空（呼ぶ側が 400 にする。今までの書き出しに落とすと、選んでいない列まで出てしまうため）
  */
 export function readCsvChoice<R>(c: AdminContext, all: readonly CsvColumn<R>[], units: readonly string[], presets: Record<string, CsvPreset>): CsvChoice<R> | null {
   const presetKey = c.req.query("preset") ?? "";
@@ -52,9 +53,11 @@ export function readCsvChoice<R>(c: AdminContext, all: readonly CsvColumn<R>[], 
   const unitQ = preset?.unit ?? c.req.query("unit") ?? "";
   const unit = units.includes(unitQ) ? unitQ : units[0]!;
   const picked = all.filter((col) => cols.includes(col.key) && (!col.units || col.units.includes(unit)));
-  if (picked.length === 0) return null;
   return { cols: picked, unit, format: c.req.query("format") === "utf8" ? "utf8" : "bom", preset: preset ? presetKey : null };
 }
+
+/** 選んだ列が 1 つも出せないときの応答（400） */
+export const csvNoColumns = (c: AdminContext): Response => c.text(t("csvx.no_columns"), 400);
 
 /** 「すべて」を選んだら、条件を外した URL（書き出しの値だけを残す）。条件が無ければ null */
 export function stripConditions(c: AdminContext, base: string, conditionKeys: readonly string[]): string | null {

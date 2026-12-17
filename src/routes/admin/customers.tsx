@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { csvCell } from "../../util/csv";
 import type { AppEnv } from "../../app";
 import { t } from "../../i18n";
 import { formatDateTime } from "../../i18n/time";
@@ -26,7 +25,7 @@ import { UUID_RE } from "../../util/cursor";
 import { yen } from "../common";
 import type { MessageKey } from "../../i18n";
 import { ViewTabs, viewsOf } from "./views";
-import { CsvExportPanel, csvBody, csvHeaders, csvName, csvTruncatedLine, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
+import { CsvExportPanel, csvBody, csvHeaders, csvName, csvNoColumns, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
 
 /**
  * 会員一覧・削除（退会依頼への対応）・メールアドレスの変更（メールを失った会員の救済）。/admin/shops/:shopId/customers
@@ -783,6 +782,7 @@ customers.get("/:shopId/customers.csv", requireOwner, async (c: AdminContext) =>
   const base = `/admin/shops/${shopId}/customers.csv`;
   const allFields = customerFields(shop.settings ?? {});
   const choice = readCsvChoice(c, customerCsvColumns(allFields), ["member"], customerCsvPresets(allFields));
+  if (choice && choice.cols.length === 0) return csvNoColumns(c);
   // 案内メールの宛先は、同意した会員だけ（範囲「すべて」でもこの条件は外さない）
   if (choice?.preset === "mail" && c.req.query("consent") !== "yes") {
     const url = new URL(c.req.url);
@@ -798,18 +798,11 @@ customers.get("/:shopId/customers.csv", requireOwner, async (c: AdminContext) =>
   const fields = listed.fields;
   const truncated = listed.rows.length > CSV_MAX_ROWS ? { n: CSV_MAX_ROWS, what: "csvx.what_members" as const } : null;
   const rows = listed.rows.slice(0, CSV_MAX_ROWS);
-  if (choice) return c.body(csvBody(choice.cols, rows, choice.format, truncated), 200, csvHeaders(csvName(`customers-${shop.slug}${choice.preset ? `-${choice.preset}` : ""}`, truncated)));
-  const header = ["id", "email", "name", "phone", "postal_code", "state", "city", "line1", "line2", "created_at", "last_login_at", "marketing_consent", "marketing_consent_at", "marketing_consent_source", "external_provider", "external_id", ...fields.map((f) => f.key), "orders_count", "total_spent_jpy", "last_order_at", "note"];
-  const lines = rows.map((r) => {
-    const a = (r.default_address ?? {}) as Record<string, unknown>;
-    const ref = externalRef(r.external_ref);
-    const attrs = r.attributes && typeof r.attributes === "object" ? r.attributes : {};
-    const consentCols = [r.marketing_consent === true ? "yes" : r.marketing_consent === false ? "no" : "", r.marketing_consent_at ? formatDateTime(r.marketing_consent_at) : "", r.marketing_consent_source ?? ""];
-    const statCols = [r.orders_count ?? 0, r.total_spent_jpy ?? 0, r.last_order_at ? formatDateTime(r.last_order_at) : "", r.note ?? ""];
-    return [r.id, r.email, r.name, a["phone"], a["postal_code"], a["state"], a["city"], a["line1"], a["line2"], formatDateTime(r.created_at), r.last_login_at ? formatDateTime(r.last_login_at) : "", ...consentCols, ref?.provider ?? "", ref?.id ?? "", ...fields.map((f) => attrs[f.key] ?? ""), ...statCols].map(csvCell).join(",");
-  });
-  const body = "\ufeff" + [header.join(","), ...lines].join("\r\n") + "\r\n" + (truncated === null ? "" : csvTruncatedLine(truncated));
-  return c.body(body, 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${csvName(`customers-${shop.slug}`, truncated)}.csv"`, "Cache-Control": "no-store" });
+  // 列を選ばない今までのリンクは今までの列・見出し（列の key）のまま
+  const cols = customerCsvColumns(fields);
+  const legacy = [...["id", "email", "name", "phone", "postal_code", "state", "city", "line1", "line2", "created_at", "last_login_at", "marketing_consent", "marketing_consent_at"].map((k) => cols.find((col) => col.key === k)!), { key: "marketing_consent_source", value: (r: CustomerRow) => r.marketing_consent_source ?? "" }, ...["external_provider", "external_id", ...fields.map((f) => `attr_${f.key}`), "orders_count", "total_spent_jpy", "last_order_at", "note"].map((k) => cols.find((col) => col.key === k)!)].map((col) => ({ ...col, group: "csvx.g_member" as const, label: col.key.replace(/^attr_/, "") }));
+  const out = choice ?? { cols: legacy, format: "bom" as const, preset: null };
+  return c.body(csvBody(out.cols, rows, out.format, truncated), 200, csvHeaders(csvName(`customers-${shop.slug}${out.preset ? `-${out.preset}` : ""}`, truncated)));
 });
 
 /** 独自項目を直す（0048 の customer_set_attributes。定義に無い鍵・型に合わない値は DB が断る） */

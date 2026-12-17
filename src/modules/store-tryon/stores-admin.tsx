@@ -7,7 +7,7 @@ import { formFields, owner, param, type AdminContext } from "../../routes/admin/
 import { requireOwner } from "../../routes/admin/auth";
 import { myOrgs, type MyOrg } from "../../routes/admin/access";
 import { formatRanges, parseRanges, parseSpecialDays, specialDays, todayHere, weekdayLabel, weeklyHours, type OrgStore, type SpecialDay, type StorePerm, type TimeRange } from "./index";
-import { Flash, RequestList, RequestPage, TRYON_STATUSES, loadRequest, postStatus, statusLabel, type RequestRow } from "./requests";
+import { Flash, RequestList, RequestPage, TRYON_STATUSES, loadRequest, requestMedia, postStatus, statusLabel, type RequestRow } from "./requests";
 import { mediaBaseUrl } from "../../routes/common";
 import type { ProductField } from "../../products/fields";
 import { formatStoreFieldRows, parseStoreFieldRows, storeFieldDefs, storeFieldsForDb, storeFieldsFromForm } from "../../stores/fields";
@@ -583,7 +583,7 @@ storesAdmin.get("/:storeId/requests/:rid", requireOwner, async (c: AdminContext)
   if (!x) return c.notFound();
   const base = `/admin/stores/${x.a.store.id}`;
   const trail: Crumb[] = [{ label: t("stores.title"), href: "/admin/stores" }, { label: x.a.store.name, href: `${base}/requests` }, { label: `#${x.d.request.number}` }];
-  return c.html(<RequestPage d={x.d} base={base} crumbs={trail} flash={c.req.query("flash")} detail={c.req.query("detail")} />);
+  return c.html(<RequestPage d={x.d} media={await requestMedia(c, x.d)} base={base} crumbs={trail} flash={c.req.query("flash")} detail={c.req.query("detail")} />);
 });
 
 storesAdmin.post("/:storeId/requests/:rid/status", requireOwner, async (c: AdminContext) => {
