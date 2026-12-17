@@ -14,7 +14,7 @@ import { CLIENT_PRELUDE } from "../woo-import/admin";
 import { todayIn } from "../delivery-time";
 import { CARRIERS, buildLabelsCsv, labelSettings, type Carrier, type LabelOrder } from "./csv";
 import { shippingLabelsClient } from "./client";
-import { TRACKING_CARRIERS, carrierLabel, isTrackingCarrier } from "../../orders/tracking";
+import { TRACKING_CARRIERS, carrierLabel, defaultCarrier, isTrackingCarrier } from "../../orders/tracking";
 import { selectIn } from "../../db/select-in";
 import { orderTaxBreakdown } from "../../commerce/tax";
 import { NotSavedNotice, failCode, updateShop } from "../../routes/admin/shop-save";
@@ -49,7 +49,7 @@ labelsAdmin.get("/", requireOwner, async (c: AdminContext) => {
   const base = `/admin/shops/${shop.id}/modules/shipping-labels`;
   const dict: Record<string, string> = Object.fromEntries(CLIENT_KEYS.map((k) => [k, t(`labels.${k}`)]));
   for (const k of TRACKING_CARRIERS) dict[`carrier_${k}`] = carrierLabel(k);
-  const json = JSON.stringify({ rows: `${base}/rows.json`, tracking: `${base}/tracking`, t: dict }).replace(/</g, "\\u003c");
+  const json = JSON.stringify({ rows: `${base}/rows.json`, tracking: `${base}/tracking`, carrier: defaultCarrier(shop.settings), t: dict }).replace(/</g, "\\u003c");
   const script = `${CLIENT_PRELUDE}var __labels = (${shippingLabelsClient.toString()})(); var __cfg = ${json}; __labels.mount(document.getElementById("shipping-labels"), __cfg); __labels.mountImport(document.getElementById("tracking-import"), __cfg);`;
   const field = (name: keyof typeof s, label: string, hint?: string) => (
     <div>

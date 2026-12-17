@@ -238,6 +238,11 @@ describe("お店で試着（管理画面）", () => {
     expect(list).toContain("#1");
     const detail = await (await admin.get(`${base}/requests/${req["id"]}`)).text();
     expect(detail).toContain('name="hold_until"');
+    expect(detail).not.toContain("products/tryon-thumb.webp");
+    // 明細の写真: ショップの設定が ON のときだけ
+    sb.tables.product_images.push({ id: "img-t", shop_id: shop.id, product_id: sku["product_id"], storage_key: "products/tryon.webp", thumb_key: "products/tryon-thumb.webp", width: null, height: null, sort_order: 0, options: {}, variants: [] });
+    (sb.tables.shops.find((x) => x["id"] === shop.id)!["settings"] as Record<string, unknown>)["admin_item_images"] = true;
+    expect(await (await admin.get(`${base}/requests/${req["id"]}`)).text()).toContain("products/tryon-thumb.webp");
     res = await admin.post(`${base}/requests/${req["id"]}/status`, { status: "ready", hold_until: "2099-01-10" });
     expect(res.headers.get("location")).toContain("flash=saved");
     expect(req).toMatchObject({ status: "ready", hold_until: "2099-01-10" });

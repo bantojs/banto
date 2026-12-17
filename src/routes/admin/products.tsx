@@ -32,7 +32,7 @@ import { moduleEnabled } from "../../modules/registry";
 import { FAVORITES_MODULE } from "../../modules/favorites";
 import { AUDIENCES_MODULE, audienceDisplayOnly } from "../../members/audience";
 import { ViewTabs, viewsOf } from "./views";
-import { CsvExportPanel, csvBody, csvHeaders, csvName, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
+import { CsvExportPanel, csvBody, csvHeaders, csvName, csvNoColumns, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
 
 export const products = new Hono<AppEnv>();
 
@@ -343,7 +343,9 @@ products.get("/:shopId/products.csv", requireOwner, async (c: AdminContext) => {
   const all = stripConditions(c, `/admin/shops/${shopId}/products.csv`, PRODUCT_CONDITIONS);
   if (all) return c.redirect(all);
   // 列を選ばずに開いたら、商品の一覧（SKU ごと）の組み合わせ
-  const choice = readCsvChoice(c, PRODUCT_CSV_COLUMNS, ["sku", "product"], PRODUCT_CSV_PRESETS) ?? { cols: PRODUCT_CSV_COLUMNS.filter((col) => PRODUCT_CSV_PRESETS["catalog"]!.cols.includes(col.key)), unit: "sku", format: "bom" as const, preset: null };
+  const picked = readCsvChoice(c, PRODUCT_CSV_COLUMNS, ["sku", "product"], PRODUCT_CSV_PRESETS);
+  if (picked && picked.cols.length === 0) return csvNoColumns(c);
+  const choice = picked ?? { cols: PRODUCT_CSV_COLUMNS.filter((col) => PRODUCT_CSV_PRESETS["catalog"]!.cols.includes(col.key)), unit: "sku", format: "bom" as const, preset: null };
   const v = (name: string) => (c.req.query(name) ?? "").trim();
   const q = v("q").slice(0, 100);
   const state = v("state") === "published" || v("state") === "draft" ? v("state") : "";

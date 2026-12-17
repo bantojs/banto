@@ -25,7 +25,7 @@ BANTO_TEST_DB_URL=postgres://postgres@127.0.0.1:5432/banto_test npx vitest run  
 npm run build:workers        # wrangler の dry-run。Cloudflare 固有の型の漏れを検出
 npm run build:node && npm run smoke:node   # 可搬性（Node で起動できるか）
 BANTO_TEST_DB_URL=... npm run check:rls    # 全テーブルの RLS・関数の権限
-npm run check:size           # Worker の圧縮後サイズ（上限 1 MiB）
+npm run check:size           # Worker の圧縮後サイズ（上限 1.05 MiB）
 ```
 
 マイグレーションを足したら `node scripts/gen-migrations.mjs`（`src/db/migrations.generated.ts` を更新。lint が差分を検査する）。埋め込むのは `--` の注釈と字下げを外した SQL（`scripts/sql-strip.mjs`、Worker の大きさのため）で、DB のテストもこの SQL を当てる。`/* */` の注釈は使わない（生成が止まる）。

@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { adminItemImages } from "./item-thumb";
+import { TRACKING_CARRIERS, carrierLabel, defaultCarrier, isTrackingCarrier } from "../../orders/tracking";
 import { IMAGE_CAPABILITY, IMAGE_MAX_CHOICES, imageMaxWidth, imageProcessing } from "../../media/variants";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -461,6 +463,17 @@ function RemoteAreasFields(props: { areas: RemoteArea[] }) {
   );
 }
 
+/** 配送業者の選び欄（配送の設定の既定と、注文の発送） */
+export const CarrierSelect = (p: { name: string; value: string }) => (
+  <select id={p.name} name={p.name}>
+    {TRACKING_CARRIERS.map((k) => (
+      <option value={k} selected={k === p.value}>
+        {carrierLabel(k)}
+      </option>
+    ))}
+  </select>
+);
+
 function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined; audiences?: AudienceChoice[] | null }) {
   const { shop } = props;
   const shippingCfg = parseShippingSettings((shop.settings ?? {})["shipping"]);
@@ -501,6 +514,12 @@ function ShippingSection(props: { shop: ShopRow; access: ShopAccess | undefined;
           </table>
         </details>
         <RemoteAreasFields areas={shippingCfg.remote_areas} />
+        <label for="default_carrier">{t("shipping.default_carrier")}</label>
+        <CarrierSelect name="default_carrier" value={defaultCarrier(shop.settings)} />
+        <p class="muted">{t("shipping.default_carrier_hint")}</p>
+        <label>
+          <input type="checkbox" name="admin_item_images" value="on" checked={adminItemImages(shop.settings)} /> {t("shipping.item_images")}
+        </label>
         <AudienceFreeShipping rules={shippingCfg.free_over_by_audience} audiences={props.audiences ?? null} moduleOn={moduleEnabled(shop.settings, AUDIENCES_MODULE)} canReadAudiences={can(props.access, "admin") || (["marketing", "catalog", "content", "customers"] as const).some((p) => can(props.access, p))} />
         <h2>{t("shipping.tax_title")}</h2>
         <label for="tax_rate">{t("shipping.tax_rate")}</label>
@@ -1222,6 +1241,8 @@ shops.post("/:shopId/shipping", requireOwner, async (c: AdminContext) => {
     tax_rate: rate !== null && rate < 100 ? rate : 10,
     tax_rate_reduced: reduced !== null && reduced < 100 ? reduced : 8,
     tax_rounding: taxRoundingOf(f.tax_rounding),
+    default_carrier: isTrackingCarrier(f.default_carrier) ? f.default_carrier : defaultCarrier(shop.settings),
+    admin_item_images: f.admin_item_images === "on",
   };
   try {
     await updateShop(c, shopId, { settings });

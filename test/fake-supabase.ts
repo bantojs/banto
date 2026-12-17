@@ -1330,6 +1330,20 @@ export class FakeSupabase {
         }
         return json(n);
       }
+      case "admin_item_media": {
+        const shopId = args["p_shop_id"];
+        const ok = this.ownedShopIds(uid).has(String(shopId)) || this.memberPerms(uid, shopId).includes("orders") || this.memberPerms(uid, shopId).includes("stores")
+          || this.tables.shop_stores.some((x) => x["shop_id"] === shopId && this.storePerm(uid, x["store_id"], "tryon"));
+        if (!ok) return json(null);
+        const sh = this.tables.shops.find((x) => x["id"] === shopId);
+        const images = (sh?.["settings"] as Row | undefined)?.["admin_item_images"] === true;
+        const ids = (args["p_sku_ids"] as string[]) ?? [];
+        const items = this.tables.skus.filter((k) => k["shop_id"] === shopId && ids.includes(String(k["id"]))).map((k) => ({
+          sku_id: k["id"], product_name: this.tables.products.find((p) => p["id"] === k["product_id"])?.["name"] ?? null, options: k["options"] ?? {},
+          ...(images ? { image_candidates: this.tables.product_images.filter((i) => i["product_id"] === k["product_id"]).sort((a, b) => Number(a["sort_order"] ?? 0) - Number(b["sort_order"] ?? 0)).map((i) => ({ options: i["options"] ?? {}, storage_key: i["storage_key"], thumb_key: i["thumb_key"] ?? null })) } : {}),
+        }));
+        return json({ images, items });
+      }
       case "tryon_request_detail": {
         const r = this.tables.tryon_requests.find((x) => x["id"] === args["p_request_id"]);
         if (!r) return json(null);
@@ -3241,6 +3255,13 @@ export class FakeSupabase {
       return json(view(row));
     }
     // 0083: ページ・記事（スコープ・モジュール・ショップの限定と、作る / 直すの振り分けだけ再現。値の検査は test/db/content-api.test.ts）
+    // 0197: 本文の動画を置く前の確かめ（content:write・ページかブログが ON）
+    if (fn === "api_page_video_allow") {
+      if (!need("content:write")) return unauthorized();
+      const mods = (((this.tables.shops.find((x) => x["id"] === shopId)!["settings"] as Row | undefined)?.["modules"] as Row | undefined) ?? {});
+      if (mods["pages"] !== true && mods["blog"] !== true) return json({ code: "P0001", message: "module_disabled" }, 400);
+      return json(shopId);
+    }
     if (/^api_(pages?|blogs?|articles?)_/.test(fn)) {
       if (!need(/save|trash|_set|_add/.test(fn) ? "content:write" : "content:read")) return unauthorized();
       const shop = this.tables.shops.find((x) => x["id"] === shopId)!;

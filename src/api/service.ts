@@ -10,6 +10,7 @@ import type { StorageAdapter } from "../adapters/types";
 import { hashApiToken } from "./tokens";
 import { MAX_IMAGE_BYTES, MAX_THUMB_BYTES, imageSize, imageUrl, productImageKey, randomKey, sniffImage, thumbKey } from "../media/images";
 import { fetchImage, ImageFetchError } from "../media/fetch-image";
+import { MAX_VIDEO_BYTES, sniffMp4 } from "../media/video";
 import type { ConfigAdapter } from "../adapters/types";
 import { CancelError, refundPayment } from "../orders/cancel";
 import { withTrackingInfo } from "../orders/tracking";
@@ -949,6 +950,39 @@ export class ApiService {
       await this.storage.delete(key).catch(() => undefined);
       throw e;
     }
+  }
+  /**
+   * ページ・記事の本文の動画（0197。content:write、モジュール pages か blog）。本文を読む前に呼び、トークン・スコープ・モジュールを DB で確かめて
+   * ショップの id を受け取る（だれでも送れる大きな本文を、確かめる前に読まないため）
+   */
+  async mediaVideoAllow(): Promise<string> {
+    return this.call<string>("api_page_video_allow", {});
+  }
+  /**
+   * 確かめた後に動画を置く。管理画面の編集の画面と同じ決まり: mp4 だけ（先頭のバイトで確かめる）・1 本 MAX_VIDEO_BYTES まで・変換しない・
+   * 置き場は pages/<ショップ>/。動画はメディアライブラリに記録しない。表紙の画像（poster、任意）は画像と同じ決まり（5MB・SVG なし）で置き、記録する
+   */
+  async mediaVideoStore(shop: string, video: Uint8Array, poster: Uint8Array | null): Promise<{ url: string; poster_url: string | null }> {
+    if (video.length === 0 || !sniffMp4(video)) throw new ApiError("invalid", "video must be an mp4 file (H.264 / AAC recommended); mov, HEIF and AVIF are not accepted", 400);
+    if (video.length > MAX_VIDEO_BYTES) throw new ApiError("invalid", "video is larger than 20MB", 413);
+    const pk = poster ? sniffImage(poster) : null;
+    if (poster && (!pk || poster.length > MAX_IMAGE_BYTES)) throw new ApiError("invalid", "poster must be a JPEG, PNG, WebP, GIF or AVIF image up to 5MB", 400);
+    const base = this.mediaBase();
+    const key = `pages/${shop}/${randomKey()}.mp4`;
+    // 写しを作らない（20MB を何度も持たない）。読んだ本文の全体ならそのまま渡す
+    const whole = (u: Uint8Array): ArrayBuffer => (u.byteOffset === 0 && u.byteLength === u.buffer.byteLength && u.buffer instanceof ArrayBuffer ? u.buffer : u.slice().buffer);
+    await this.storage.put(key, whole(video), "video/mp4");
+    if (!poster || !pk) return { url: imageUrl(base, key), poster_url: null };
+    const pkey = `pages/${shop}/${randomKey()}.${pk.ext}`;
+    try {
+      await this.storage.put(pkey, whole(poster), pk.contentType);
+      await this.call("api_page_media_add", { p_storage_key: pkey, p_url: imageUrl(base, pkey) });
+    } catch (e) {
+      await this.storage.delete(pkey).catch(() => undefined);
+      await this.storage.delete(key).catch(() => undefined);
+      throw e;
+    }
+    return { url: imageUrl(base, key), poster_url: imageUrl(base, pkey) };
   }
   /** ブログの設定を変える（0118。題・説明・メニュー・並び順・フィード・記事の項目の定義。送らなかった鍵は今のまま） */
   async blogUpdate(blog: string, values: Record<string, unknown>) {

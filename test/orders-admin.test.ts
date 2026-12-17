@@ -102,7 +102,8 @@ describe("注文の検索と CSV", () => {
     expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]); // BOM（Response.text() は BOM を落とすのでバイトで見る）
     const text = new TextDecoder().decode(bytes);
     const rows = text.trim().split("\r\n");
-    expect(rows[0]).toContain("注文番号,日時,状態,合計,送料,氏名,メール");
+    // 列を選ばない今までのリンクは見出しを変えない（連携先が見出しで読んでいる）
+    expect(rows[0]).toBe("注文番号,日時,状態,合計,送料,氏名,メール,電話,郵便番号,都道府県,市区町村,番地,建物,明細,決済,決済参照,発送日時,値引き,クーポン,印,メモ,代引き手数料,入金");
     expect(rows[1]).toContain(`${order["number"]},`);
     expect(rows[1]).toContain("山田 太郎,buyer@example.com,0312345678,100-0001,東京都,千代田区,千代田1-1,,TEE-M x2,stripe");
     expect(rows[1]).toContain(",6500,500,");
@@ -172,5 +173,29 @@ describe("メール通知（既定の送り手 Resend）", () => {
     expect(html).toContain("メール通知");
     expect(html).toContain("メールの送り手: resend");
     expect(html).toContain("npx wrangler secret put RESEND_API_KEY");
+  });
+});
+
+describe("主に使う配送業者と明細の商品の写真", () => {
+  it("配送の設定で保存し、注文の画面の配送業者がはじめから選ばれる。写真は ON のときだけ、商品名はいつも", async () => {
+    const { sb, shop, sku, order, admin } = await setup();
+    sb.tables.product_images.push({ id: "img-1", shop_id: shop.id, product_id: sku["product_id"], storage_key: "products/tee.webp", thumb_key: "products/tee-thumb.webp", width: null, height: null, sort_order: 0, options: {}, variants: [] });
+    let html = await (await admin.get(`/admin/shops/${shop.id}/orders/${order["id"]}`)).text();
+    expect(html).toContain("Tシャツ");
+    expect(html).toMatch(/<option value="yamato" selected/);
+    expect(html).not.toContain("products/tee-thumb.webp");
+    const res = await admin.post(`/admin/shops/${shop.id}/shipping`, { mode: "flat", flat_fee_jpy: "500", default_carrier: "sagawa", admin_item_images: "on" });
+    expect(res.status).toBe(302);
+    const s = sb.tables.shops.find((x) => x["id"] === shop.id)!["settings"] as Record<string, unknown>;
+    expect(s["default_carrier"]).toBe("sagawa");
+    expect(s["admin_item_images"]).toBe(true);
+    html = await (await admin.get(`/admin/shops/${shop.id}/orders/${order["id"]}`)).text();
+    expect(html).toMatch(/<option value="sagawa" selected/);
+    expect(html).toContain("products/tee-thumb.webp");
+    // 知らない値は受け取らず前の値のまま。チェックを外すと写真は出ない
+    await admin.post(`/admin/shops/${shop.id}/shipping`, { mode: "flat", flat_fee_jpy: "500", default_carrier: "bogus" });
+    html = await (await admin.get(`/admin/shops/${shop.id}/orders/${order["id"]}`)).text();
+    expect(html).toMatch(/<option value="sagawa" selected/);
+    expect(html).not.toContain("products/tee-thumb.webp");
   });
 });
