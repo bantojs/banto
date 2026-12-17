@@ -4,7 +4,7 @@ import { BASE, MemoryStorage, appWith, tinyPng } from "./helpers";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
 import { MIGRATION_FILES } from "../src/db/migrations.generated";
 
-/** ページ・記事の本文の動画を AI 用 API から置く（0197、POST /api/v1/media/videos）。確かめの関数は test/db/api-page-video.test.ts */
+/** ページ・記事の本文の動画を AI 用 API から置く（0197、POST /api/v1/media/videos）。確かめの関数は test/db/content-api.test.ts */
 const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
 const MP4 = new Uint8Array([0, 0, 0, 0x18, ...ascii("ftypisom"), 0, 0, 2, 0, ...ascii("isomiso2"), ...new Array(32).fill(0)]);
 const MOV = new Uint8Array([0, 0, 0, 0x14, ...ascii("ftypqt  "), 0, 0, 2, 0, ...ascii("qt  "), ...new Array(32).fill(0)]);
@@ -67,6 +67,20 @@ describe("POST /api/v1/media/videos", () => {
     expect(noLen.status).toBe(411);
     expect((await post(app, tok, new TextEncoder().encode("{}"), { "content-type": "application/json" })).status).toBe(415);
     expect(storage.objects.size).toBe(0);
+  });
+
+  it("トークンを確かめる前に本文を読まない（形だけ合うトークンで 20MB を読ませない）。空の表紙の欄は表紙なし", async () => {
+    const { app, issue, storage } = setup();
+    let pulled = false;
+    const stream = new ReadableStream<Uint8Array>({ pull: (c) => { pulled = true; c.enqueue(MP4); c.close(); } }, { highWaterMark: 0 });
+    const res = await app.request(`${BASE}/api/v1/media/videos`, { method: "POST", headers: { authorization: `Bearer ${generateApiToken()}`, "content-type": "video/mp4", "content-length": String(MP4.byteLength) }, body: stream, duplex: "half" } as RequestInit);
+    expect(res.status).toBe(401);
+    expect(pulled).toBe(false);
+    const m = await multipart({ video: MP4, poster: new Uint8Array(0) });
+    const r = await post(app, await issue(["content:write"]), m.body, { "content-type": m.type });
+    expect(r.status).toBe(201);
+    expect(r.json["poster_url"]).toBeNull();
+    expect(storage.objects.size).toBe(1);
   });
 
   it("content:write の無いトークン（401）・ページもブログも OFF（409）・0197 を当てる前（409 migration_required）は置かない", async () => {

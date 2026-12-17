@@ -1014,6 +1014,7 @@ export const en: Record<MessageKey, string> = {
   "storehome.all_requests": "See all requests",
   "storehome.hours": "Opening hours and closures",
   "storehome.open": "Open",
+  "csvx.no_columns": "None of the selected columns can be exported for this unit. Choose other columns or another unit.",
   "csvx.title": "Export CSV (choose columns and range)",
   "csvx.range": "Range",
   "csvx.range_filtered": "Rows matching these conditions",

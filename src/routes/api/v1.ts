@@ -21,7 +21,7 @@ import { THEME_UPLOAD_MAX_BYTES } from "../../themes/liquid/versions";
 export const apiV1 = new Hono<AppEnv>();
 
 function errorJson(c: Ctx, e: unknown): Response {
-  if (e instanceof ApiError) return c.json({ error: { code: e.code, message: e.message } }, e.status as 400 | 401 | 404 | 409 | 411 | 413 | 415 | 502);
+  if (e instanceof ApiError) return c.json({ error: { code: e.code, message: e.message } }, e.status as 400 | 401 | 404 | 409 | 411 | 413 | 415 | 502 | 503);
   throw e;
 }
 
@@ -385,9 +385,12 @@ v1.post("/media/videos", async (c) => {
     const cfg = c.get("adapters").config;
     const url = cfg.get("SUPABASE_URL");
     const anonKey = cfg.get("SUPABASE_ANON_KEY");
-    if (!url || !anonKey || !(await migrated({ db: createDbClient({ url, anonKey, fetch: c.get("deps").fetch }), cache: c.get("adapters").cache }, "0197_api_page_video"))) {
+    if (!url || !anonKey) throw new ApiError("upstream", "not_configured: SUPABASE_URL and SUPABASE_ANON_KEY are required", 503);
+    if (!(await migrated({ db: createDbClient({ url, anonKey, fetch: c.get("deps").fetch }), cache: c.get("adapters").cache }, "0197_api_page_video"))) {
       throw new ApiError("migration_required", "migration_required: apply the database update 0197_api_page_video to upload videos", 409);
     }
+    // 本文を読む前に、トークン・スコープ・モジュールを DB で確かめる（形だけ合うトークンで 20MB を読ませない）
+    const shop = await api(c).mediaVideoAllow();
     const length = Number(c.req.header("content-length") ?? NaN);
     if (!Number.isFinite(length)) throw new ApiError("invalid", "Content-Length is required", 411);
     const type = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
@@ -405,13 +408,15 @@ v1.post("/media/videos", async (c) => {
       if (!(video instanceof Blob)) throw new ApiError("invalid", "the video field (a file) is required", 400);
       if (poster !== undefined && !(poster instanceof Blob)) throw new ApiError("invalid", "poster must be a file", 400);
       if (video.size > MAX_VIDEO_BYTES || (poster instanceof Blob && poster.size > MAX_IMAGE_BYTES)) throw tooLarge();
-      return c.json(await api(c).mediaVideoUpload(new Uint8Array(await video.arrayBuffer()), poster instanceof Blob ? new Uint8Array(await poster.arrayBuffer()) : null), 201);
+      // 空のファイルの欄（選ばずに送ったフォーム）は表紙なし
+      const p = poster instanceof Blob && poster.size > 0 ? new Uint8Array(await poster.arrayBuffer()) : null;
+      return c.json(await api(c).mediaVideoStore(shop, new Uint8Array(await video.arrayBuffer()), p), 201);
     }
     if (type === "video/mp4" || type === "application/octet-stream") {
       if (length > MAX_VIDEO_BYTES) throw tooLarge();
       const read = await readBodyLimited(c.req.raw, MAX_VIDEO_BYTES);
       if (!read) throw tooLarge();
-      return c.json(await api(c).mediaVideoUpload(read, null), 201);
+      return c.json(await api(c).mediaVideoStore(shop, read, null), 201);
     }
     throw new ApiError("invalid", "send the video as the body (Content-Type: video/mp4) or as multipart/form-data (video, poster)", 415);
   } catch (e) {

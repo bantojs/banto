@@ -25,7 +25,7 @@ import { UUID_RE } from "../../util/cursor";
 import { yen } from "../common";
 import type { MessageKey } from "../../i18n";
 import { ViewTabs, viewsOf } from "./views";
-import { CsvExportPanel, csvBody, csvHeaders, csvName, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
+import { CsvExportPanel, csvBody, csvHeaders, csvName, csvNoColumns, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
 
 /**
  * 会員一覧・削除（退会依頼への対応）・メールアドレスの変更（メールを失った会員の救済）。/admin/shops/:shopId/customers
@@ -782,6 +782,7 @@ customers.get("/:shopId/customers.csv", requireOwner, async (c: AdminContext) =>
   const base = `/admin/shops/${shopId}/customers.csv`;
   const allFields = customerFields(shop.settings ?? {});
   const choice = readCsvChoice(c, customerCsvColumns(allFields), ["member"], customerCsvPresets(allFields));
+  if (choice && choice.cols.length === 0) return csvNoColumns(c);
   // 案内メールの宛先は、同意した会員だけ（範囲「すべて」でもこの条件は外さない）
   if (choice?.preset === "mail" && c.req.query("consent") !== "yes") {
     const url = new URL(c.req.url);

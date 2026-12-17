@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../../app";
 import { DbError } from "../../db/client";
 import { ADMIN_PAGE_SIZE, Pager, olderThan, readAfter, searchRows, splitPage, type PagePosition } from "./paging";
-import { selectIn } from "../../db/select-in";
+import { selectIn, selectInPaged } from "../../db/select-in";
 import type { OrderItemRow, OrderRow, SkuRow } from "../../db/types";
 import { t, tf, type MessageKey } from "../../i18n";
 import { feeLabelFor } from "../../commerce/payment-fees";
@@ -33,7 +33,7 @@ import { ORDER_NOTE_MAX_CHARS, orderTagsOf, parseOrderTags } from "../../orders/
 import { SearchBar, readSort, searchChips, searchHref, type SearchParams } from "./search";
 import { ViewTabs, viewsOf } from "./views";
 import { can } from "./access";
-import { CsvExportPanel, csvBody, csvHeaders, csvName, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
+import { CsvExportPanel, csvBody, csvHeaders, csvName, csvNoColumns, readCsvChoice, stripConditions, type CsvColumn, type CsvPreset } from "./csv-export";
 import { permLabel } from "./denied";
 
 export const orders = new Hono<AppEnv>();
@@ -118,6 +118,7 @@ const ORDER_CSV_COLUMNS: CsvColumn<OrderCsvRow>[] = [
   { key: "status", label: "状態", group: "csvx.g_order", value: (r) => r.o.status },
   { key: "payment", label: "決済", group: "csvx.g_order", value: (r) => r.o.payment_provider },
   { key: "payment_ref", label: "決済参照", group: "csvx.g_order", value: (r) => r.o.payment_ref },
+  { key: "customer_id", label: "会員ID", group: "csvx.g_order", value: (r) => r.o.customer_id ?? "" },
   { key: "total", label: "合計", group: "csvx.g_amounts", value: (r) => r.o.total_jpy },
   { key: "shipping", label: "送料", group: "csvx.g_amounts", value: (r) => r.o.shipping_jpy },
   { key: "discount", label: "値引き", group: "csvx.g_amounts", value: (r) => r.o.discount_jpy ?? 0 },
@@ -126,7 +127,6 @@ const ORDER_CSV_COLUMNS: CsvColumn<OrderCsvRow>[] = [
   { key: "payment_status", label: "入金", group: "csvx.g_amounts", value: (r) => (unpaid(r.o) ? "unpaid" : "paid") },
   { key: "coupon", label: "クーポン", group: "csvx.g_amounts", value: (r) => (r.o.discounts ?? []).map((d) => d.code).filter(Boolean).join(" ") },
   { key: "name", label: "氏名", group: "csvx.g_customer", pii: true, value: (r) => r.o.customer_name },
-  { key: "customer_id", label: "会員ID", group: "csvx.g_order", value: (r) => r.o.customer_id ?? "" },
   { key: "email", label: "メール", group: "csvx.g_customer", pii: true, value: (r) => r.o.customer_email },
   { key: "phone", label: "電話", group: "csvx.g_customer", pii: true, value: (r) => addr(r, "phone") },
   { key: "postal_code", label: "郵便番号", group: "csvx.g_address", pii: true, value: (r) => addr(r, "postal_code") },
@@ -145,8 +145,8 @@ const ORDER_CSV_COLUMNS: CsvColumn<OrderCsvRow>[] = [
   { key: "line_type_label", label: "行の種類（表示）", group: "csvx.g_txn", units: ["txn"], value: txn((l) => t(TXN_TYPE_LABEL[l.type])) },
   { key: "txn_sku", label: "品番", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? itemCode(r, l.item) : "")) },
   { key: "txn_gtin", label: "JAN", group: "csvx.g_txn", units: ["txn"], value: txn((_l, r) => txnSku(r)?.gtin ?? "") },
-  { key: "txn_product", label: "商品名", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? (l.item.item_name ?? txnProduct(r)?.name ?? "") : t(TXN_TYPE_LABEL[l.type]))) },
-  { key: "txn_variant", label: "バリエーション", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? (l.item.item_variant ?? txnSku(r)?.name ?? "") : "")) },
+  { key: "txn_product", label: "商品名", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? (l.item.item_name || txnProduct(r)?.name || "") : t(TXN_TYPE_LABEL[l.type]))) },
+  { key: "txn_variant", label: "バリエーション", group: "csvx.g_txn", units: ["txn"], value: txn((l, r) => (l.item ? (l.item.item_variant || txnSku(r)?.name || "") : "")) },
   {
     key: "txn_options",
     label: "選択肢",
@@ -396,7 +396,9 @@ orders.get("/:shopId/orders.csv", requireOwner, async (c: AdminContext) => {
   const shop = await loadShop(c, shopId, "orders");
   if (!shop) return c.text(t("shop.not_found"), 404);
   // 列を選ばない今までのリンクは今までの列・見出しのまま（連携先が見出しで読んでいるため）
-  const choice = readCsvChoice(c, ORDER_CSV_COLUMNS, ["order", "item", "txn"], ORDER_CSV_PRESETS) ?? { cols: LEGACY_CSV.map(([key, label]) => ({ ...ORDER_CSV_COLUMNS.find((col) => col.key === key)!, ...(label ? { label } : {}) })), unit: "order", format: "bom" as const, preset: null };
+  const picked = readCsvChoice(c, ORDER_CSV_COLUMNS, ["order", "item", "txn"], ORDER_CSV_PRESETS);
+  if (picked && picked.cols.length === 0) return csvNoColumns(c);
+  const choice = picked ?? { cols: LEGACY_CSV.map(([key, label]) => ({ ...ORDER_CSV_COLUMNS.find((col) => col.key === key)!, ...(label ? { label } : {}) })), unit: "order", format: "bom" as const, preset: null };
   // 範囲「すべて」: 条件を外した URL へ
   const all = stripConditions(c, `/admin/shops/${shopId}/orders.csv`, ORDER_CONDITIONS);
   if (all) return c.redirect(all);
@@ -406,7 +408,7 @@ orders.get("/:shopId/orders.csv", requireOwner, async (c: AdminContext) => {
   const rows = listed.slice(0, CSV_MAX_ORDERS);
   const { db } = owner(c);
   // 明細と SKU は CSV に入る注文の分だけ（ショップ全体を読むと 1,000 行で欠ける）
-  const items = await selectIn<OrderItemRow>(db, "order_items", "*", shopId, "order_id", rows.map((o) => o.id));
+  const items = await selectInPaged<OrderItemRow>(db, "order_items", "*", shopId, "order_id", rows.map((o) => o.id));
   const isTxn = choice?.unit === "txn";
   // 取引明細は JAN・選択肢も（列を選んだかで読み分けない。SKU の行は CSV の注文の分だけ）
   const skus = await selectIn<SkuRow>(db, "skus", isTxn ? "id,code,name,product_id,gtin,options" : "id,code,name,product_id", shopId, "id", items.map((i) => i.sku_id).filter((id): id is string => Boolean(id)));
@@ -508,7 +510,7 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
                       <td>
                         <code>{sku?.code ?? it.sku_id ?? "-"}</code>
                       </td>
-                      <td>{[it.item_name ?? m?.name, it.item_variant ?? sku?.name].filter(Boolean).join(" / ")}</td>
+                      <td>{[it.item_name || m?.name, it.item_variant ?? sku?.name].filter(Boolean).join(" / ")}</td>
                       <td class="num">{yen(it.unit_price_jpy)}</td>
                       <td class="num">{it.qty}</td>
                       <td class="num">{yen(it.unit_price_jpy * it.qty)}</td>

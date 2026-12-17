@@ -112,5 +112,7 @@ export function transactionLines<I extends TxnItem>(order: TxnOrder, items: read
     const diff = order.total_jpy - lines.reduce((n, l) => n + l.net_jpy, 0);
     if (diff !== 0) push("adjustment", null, 0, 0, diff, null);
   }
+  // 明細も金額も無い注文も 1 行は出す（取引明細から注文が消えないように）
+  if (lines.length === 0) push("adjustment", null, 0, 0, 0, null);
   return lines;
 }

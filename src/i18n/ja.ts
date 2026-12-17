@@ -1015,6 +1015,7 @@ export const ja = {
   "storehome.all_requests": "申し込みをすべて見る",
   "storehome.hours": "営業時間・臨時休業",
   "storehome.open": "開く",
+  "csvx.no_columns": "選んだ列は、この単位では書き出せません。列か単位を選び直してください。",
   "csvx.title": "CSV を書き出す（列と範囲を選ぶ）",
   "csvx.range": "範囲",
   "csvx.range_filtered": "この条件の行",
