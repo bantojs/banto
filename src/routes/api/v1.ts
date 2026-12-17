@@ -7,6 +7,9 @@ import { MAX_JSON_BODY_BYTES, inquiryMailFor, publicBaseUrl, readBodyLimited, re
 import { BANTO_VERSION } from "../../version";
 import { openapiDocument } from "./openapi";
 import { MAX_IMAGE_BYTES, MAX_THUMB_BYTES } from "../../media/images";
+import { MAX_VIDEO_BYTES } from "../../media/video";
+import { createDbClient } from "../../db/client";
+import { migrated } from "../../db/migration-state";
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, filesOf } from "../../modules/inquiries/attachments";
 import { THEME_BUNDLE_LIMITS } from "../../themes/liquid/bundle";
 import { THEME_UPLOAD_MAX_BYTES } from "../../themes/liquid/versions";
@@ -376,6 +379,45 @@ v1.delete("/pages/:id", async (c) => api(c).pageTrash(c.req.param("id")).then((r
 v1.get("/blogs", async (c) => api(c).blogsList().then((r) => c.json(r)).catch((e) => errorJson(c, e)));
 v1.get("/page-layouts", async (c) => api(c).pageLayoutsGet().then((r) => c.json(r)).catch((e) => errorJson(c, e)));
 v1.patch("/page-layouts", async (c) => body(c).then((b) => api(c).pageLayoutsSet(b)).then((r) => c.json(r)).catch((e) => errorJson(c, e)));
+// ページ・記事の本文の動画（0197、content:write）。本文が mp4 そのもの（Content-Type: video/mp4）か、multipart/form-data の video と poster（表紙の画像、任意）
+v1.post("/media/videos", async (c) => {
+  try {
+    const cfg = c.get("adapters").config;
+    const url = cfg.get("SUPABASE_URL");
+    const anonKey = cfg.get("SUPABASE_ANON_KEY");
+    if (!url || !anonKey || !(await migrated({ db: createDbClient({ url, anonKey, fetch: c.get("deps").fetch }), cache: c.get("adapters").cache }, "0197_api_page_video"))) {
+      throw new ApiError("migration_required", "migration_required: apply the database update 0197_api_page_video to upload videos", 409);
+    }
+    const length = Number(c.req.header("content-length") ?? NaN);
+    if (!Number.isFinite(length)) throw new ApiError("invalid", "Content-Length is required", 411);
+    const type = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+    const tooLarge = () => new ApiError("invalid", "video is larger than 20MB (poster up to 5MB)", 413);
+    if (type === "multipart/form-data") {
+      if (length > MAX_VIDEO_BYTES + MAX_IMAGE_BYTES + 64 * 1024) throw tooLarge();
+      let form: Record<string, unknown>;
+      try {
+        form = await c.req.parseBody();
+      } catch {
+        throw new ApiError("invalid", "could not read the multipart body", 400);
+      }
+      const video = form["video"];
+      const poster = form["poster"];
+      if (!(video instanceof Blob)) throw new ApiError("invalid", "the video field (a file) is required", 400);
+      if (poster !== undefined && !(poster instanceof Blob)) throw new ApiError("invalid", "poster must be a file", 400);
+      if (video.size > MAX_VIDEO_BYTES || (poster instanceof Blob && poster.size > MAX_IMAGE_BYTES)) throw tooLarge();
+      return c.json(await api(c).mediaVideoUpload(new Uint8Array(await video.arrayBuffer()), poster instanceof Blob ? new Uint8Array(await poster.arrayBuffer()) : null), 201);
+    }
+    if (type === "video/mp4" || type === "application/octet-stream") {
+      if (length > MAX_VIDEO_BYTES) throw tooLarge();
+      const read = await readBodyLimited(c.req.raw, MAX_VIDEO_BYTES);
+      if (!read) throw tooLarge();
+      return c.json(await api(c).mediaVideoUpload(read, null), 201);
+    }
+    throw new ApiError("invalid", "send the video as the body (Content-Type: video/mp4) or as multipart/form-data (video, poster)", 415);
+  } catch (e) {
+    return errorJson(c, e);
+  }
+});
 v1.post("/media", async (c) =>
   body(c)
     .then((b) => {

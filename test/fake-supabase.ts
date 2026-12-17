@@ -3255,6 +3255,13 @@ export class FakeSupabase {
       return json(view(row));
     }
     // 0083: ページ・記事（スコープ・モジュール・ショップの限定と、作る / 直すの振り分けだけ再現。値の検査は test/db/content-api.test.ts）
+    // 0197: 本文の動画を置く前の確かめ（content:write・ページかブログが ON）
+    if (fn === "api_page_video_allow") {
+      if (!need("content:write")) return unauthorized();
+      const mods = (((this.tables.shops.find((x) => x["id"] === shopId)!["settings"] as Row | undefined)?.["modules"] as Row | undefined) ?? {});
+      if (mods["pages"] !== true && mods["blog"] !== true) return json({ code: "P0001", message: "module_disabled" }, 400);
+      return json(shopId);
+    }
     if (/^api_(pages?|blogs?|articles?)_/.test(fn)) {
       if (!need(/save|trash|_set|_add/.test(fn) ? "content:write" : "content:read")) return unauthorized();
       const shop = this.tables.shops.find((x) => x["id"] === shopId)!;

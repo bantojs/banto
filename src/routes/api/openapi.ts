@@ -302,6 +302,14 @@ export function openapiDocument(origin: string, version: string): Record<string,
       "/media": {
         post: { summary: "画像を URL から取り込んでページ・記事のメディアライブラリに足す（content:write、モジュール pages か blog、0119）。商品の画像と同じ決まり（http(s)・社内のアドレス不可・5MB・画像だけ）。返る url をアイキャッチ（image_url）や本文に使う", security: bearer, requestBody: { required: true, content: { "application/json": { schema: obj({ url: str }, ["url"]) } } }, responses: { 201: resp("created", obj({ id: str, url: str })), ...errors } },
       },
+      "/media/videos": {
+        post: {
+          summary: "ページ・記事の本文の動画（mp4）を置く（content:write、モジュール pages か blog、0197）。管理画面と同じ決まり: mp4 だけ（中身で確かめる。mov・HEIF・AVIF は不可）・20MB まで・変換しない。本文が mp4 そのもの（Content-Type: video/mp4）か、multipart/form-data の video と poster（表紙の画像、任意・5MB まで・SVG 不可。メディアライブラリにも足す）。Content-Length が必要。返る url を本文の ::: video src=… に、poster_url を poster=… に使う。動画はメディアライブラリには載らない",
+          security: bearer,
+          requestBody: { required: true, content: { "video/mp4": { schema: { type: "string", format: "binary" } }, "multipart/form-data": { schema: obj({ video: { type: "string", format: "binary" }, poster: { type: "string", format: "binary" } }, ["video"]) } } },
+          responses: { 201: resp("created", obj({ url: str, poster_url: nullableStr })), ...errors },
+        },
+      },
       "/blogs": { get: { summary: "ブログの一覧（content:read。ゴミ箱の外の記事の数つき。ブログを作るのは管理画面）", security: bearer, responses: { 200: resp("ok", obj({ items: { type: "array", items: obj({ id: str, handle: str, title: str, description: nullableStr, articles: int }) } })), ...errors } } },
       "/blogs/{blog}": {
         patch: {
