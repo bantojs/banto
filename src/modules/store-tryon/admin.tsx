@@ -10,7 +10,7 @@ import { can } from "../../routes/admin/access";
 import { loadShop } from "../../routes/admin/shops";
 import { moduleEnabled } from "../registry";
 import { TRYON_EXTEND_MAX, TRYON_LIMIT_DEFAULTS, TRYON_MODULE, tryonSettings, type OrgStore, type ShopStoreLink } from "./index";
-import { Flash, RequestList, RequestPage, TRYON_STATUSES, loadRequest, postStatus, type RequestRow } from "./requests";
+import { Flash, RequestList, RequestPage, TRYON_STATUSES, loadRequest, requestMedia, postStatus, type RequestRow } from "./requests";
 
 /**
  * 同梱モジュール「お店で試着」のショップの画面（docs/store-tryon.md）。ショップの stores の項目を持つ人。
@@ -239,7 +239,7 @@ async function scopedRequest(c: AdminContext) {
 tryonAdmin.get("/requests/:id", requireOwner, async (c: AdminContext) => {
   const x = await scopedRequest(c);
   if (!x) return c.notFound();
-  return c.html(<RequestPage d={x.d} base={base(x.shop)} crumbs={crumbs(x.shop, `#${x.d.request.number}`)} shopTabs={tabs(c, x.shop)} flash={c.req.query("flash")} detail={c.req.query("detail")} />);
+  return c.html(<RequestPage d={x.d} media={await requestMedia(c, x.d)} base={base(x.shop)} crumbs={crumbs(x.shop, `#${x.d.request.number}`)} shopTabs={tabs(c, x.shop)} flash={c.req.query("flash")} detail={c.req.query("detail")} />);
 });
 
 tryonAdmin.post("/requests/:id/status", requireOwner, async (c: AdminContext) => {

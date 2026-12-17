@@ -8,7 +8,10 @@ import { t, tf, type MessageKey } from "../../i18n";
 import { formatDateTime } from "../../i18n/time";
 import { AdminLayout, type Crumb, type ShopTabs } from "../../routes/admin/layout";
 import { formFields, owner, type AdminContext } from "../../routes/admin/context";
-import { yen } from "../../routes/common";
+import { mediaBaseUrl, yen } from "../../routes/common";
+import { migrated } from "../../db/migration-state";
+import { adminItemMedia, type AdminItemMedia } from "../../orders/item-media";
+import { ADMIN_ITEM_MEDIA, ItemThumb } from "../../routes/admin/item-thumb";
 import { dateLabel, holdUntil, todayHere, tryonSettings, type SpecialDay, type TimeRange } from "./index";
 
 export const TRYON_STATUSES = ["requested", "sent", "ready", "purchased", "not_purchased", "expired", "cancelled"] as const;
@@ -144,7 +147,13 @@ export async function loadRequest(c: AdminContext, id: string): Promise<RequestD
   }
 }
 
-export function RequestPage(props: { d: RequestDetail; base: string; crumbs: Crumb[]; shopTabs?: ShopTabs; flash?: string; detail?: string }) {
+/** 明細の写真（0196、ショップの設定が ON のときだけ。当てる前の DB では null） */
+export async function requestMedia(c: AdminContext, d: RequestDetail): Promise<AdminItemMedia | null> {
+  const db = owner(c).db;
+  return (await migrated({ db, cache: c.get("adapters").cache }, ADMIN_ITEM_MEDIA)) ? adminItemMedia(db, d.shop.id, d.items.map((i) => i.sku_id), mediaBaseUrl(c)) : null;
+}
+
+export function RequestPage(props: { d: RequestDetail; media?: AdminItemMedia | null; base: string; crumbs: Crumb[]; shopTabs?: ShopTabs; flash?: string; detail?: string }) {
   const { d, base } = props;
   const r = d.request;
   const s = tryonSettings(d.shop.settings);
@@ -217,6 +226,7 @@ export function RequestPage(props: { d: RequestDetail; base: string; crumbs: Cru
         <tbody>
           {d.items.map((i) => (
             <tr>
+              {props.media?.images ? <td>{props.media.items.get(i.sku_id)?.image ? <ItemThumb image={props.media.items.get(i.sku_id)!.image!} /> : null}</td> : null}
               <td>
                 <code>{i.code ?? ""}</code>
               </td>

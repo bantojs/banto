@@ -24,6 +24,8 @@ export function shippingLabelsClient() {
     rows: string;
     /** 送り状番号の送り先（…/shipping-labels/tracking） */
     tracking: string;
+    /** 取り込みの配送業者の初期値（ショップの配送の設定。見出しで分かればそちら） */
+    carrier: string;
     t: Record<string, string>;
   }
   interface TrackingItem {
@@ -237,7 +239,7 @@ export function shippingLabelsClient() {
       const cols: [string, string][] = Array.from({ length: width }, (_, i) => [String(i), `${t("import_column", { n: i + 1 })}: ${(head[i] ?? "").slice(0, 30)}`]);
       const numberSel = select(cols, String(guess.number >= 0 ? guess.number : 0));
       const trackingSel = select(cols, String(guess.tracking >= 0 ? guess.tracking : Math.min(1, width - 1)));
-      const carrierSel = select(["yamato", "sagawa", "japanpost", "other"].map((k) => [k, t(`carrier_${k}`)]), guess.carrier ?? "yamato");
+      const carrierSel = select(["yamato", "sagawa", "japanpost", "other"].map((k) => [k, t(`carrier_${k}`)]), guess.carrier ?? cfg.carrier);
       const preview = el("p");
       const items = () => trackingItems(rows, Number(numberSel.value), Number(trackingSel.value), carrierSel.value ?? "other");
       const refresh = () => {

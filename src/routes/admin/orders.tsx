@@ -7,16 +7,19 @@ import type { OrderItemRow, OrderRow, SkuRow } from "../../db/types";
 import { t, tf, type MessageKey } from "../../i18n";
 import { feeLabelFor } from "../../commerce/payment-fees";
 import { formatDateTime } from "../../i18n/time";
-import { yen } from "../common";
+import { mediaBaseUrl, yen } from "../common";
 import { AdminLayout, PageHead } from "./layout";
 import { formFields, owner, param, type AdminContext } from "./context";
 import { createPrivilegedDb } from "../../db/privileged";
 import { CancelError, cancelOrderWithRefund } from "../../orders/cancel";
 import { actorHeader } from "../../audit";
 import { requireOwner } from "./auth";
-import { loadShop } from "./shops";
+import { CarrierSelect, loadShop } from "./shops";
 import { orderTaxBreakdown } from "../../commerce/tax";
 import { transactionLines, type TxnLine } from "../../orders/transactions";
+import { ADMIN_ITEM_MEDIA, ItemThumb } from "./item-thumb";
+import { adminItemMedia } from "../../orders/item-media";
+import { migrated } from "../../db/migration-state";
 import { optionLabel, optionNamesOf, type OptionNames } from "../../products/option-names";
 import { moduleEnabled } from "../../modules/registry";
 import { RECEIPT_MODULE, adminReceipt } from "../../modules/receipt/admin";
@@ -25,7 +28,7 @@ import { adminPackingSlip, packingSlipResponse, type SlipOrderRow } from "../../
 import { PACKING_SLIP_MAX, PACKING_SLIP_MODULE } from "../../modules/packing-slip/render";
 import { cancellable, payable, shippable, unpaid } from "../../orders/payment";
 import { deliveryText } from "../../modules/delivery-time";
-import { TRACKING_CARRIERS, carrierLabel, isTrackingCarrier, normalizeTracking, trackingUrl } from "../../orders/tracking";
+import { carrierLabel, defaultCarrier, isTrackingCarrier, normalizeTracking, trackingUrl } from "../../orders/tracking";
 import { ORDER_NOTE_MAX_CHARS, orderTagsOf, parseOrderTags } from "../../orders/tags";
 import { SearchBar, readSort, searchChips, searchHref, type SearchParams } from "./search";
 import { ViewTabs, viewsOf } from "./views";
@@ -442,6 +445,10 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
   const items = await db.from<OrderItemRow & { tax_rate?: number | string | null }>("order_items").select("*", { eq: { order_id: orderId } });
   const skus = await selectIn<SkuRow>(db, "skus", "id,code,name", shopId, "id", items.map((i) => i.sku_id).filter((id): id is string => Boolean(id)));
   const skuById = new Map(skus.map((s) => [s.id, s]));
+  // 明細の商品名と、設定が ON なら写真（0196。項目 catalog が無くても読める）
+  const skuIds = items.map((i) => i.sku_id).filter((id): id is string => Boolean(id));
+  const media = (await migrated({ db, cache: c.get("adapters").cache }, ADMIN_ITEM_MEDIA)) ? await adminItemMedia(db, shopId, skuIds, mediaBaseUrl(c)) : null;
+  const showImages = media?.images === true;
   const base = `/admin/shops/${shopId}/orders/${orderId}`;
   const addr = order.shipping_address ?? null;
   const msg = flash(c.req.query("flash"));
@@ -482,6 +489,7 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
             <table>
               <thead>
                 <tr>
+                  {showImages ? <th></th> : null}
                   <th>{t("sku.code")}</th>
                   <th>{t("sku.name")}</th>
                   <th class="num">{t("store.unit_price")}</th>
@@ -492,12 +500,14 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
               <tbody>
                 {items.map((it) => {
                   const sku = it.sku_id ? skuById.get(it.sku_id) : undefined;
+                  const m = it.sku_id ? media?.items.get(it.sku_id) : undefined;
                   return (
                     <tr>
+                      {showImages ? <td>{m?.image ? <ItemThumb image={m.image} /> : null}</td> : null}
                       <td>
                         <code>{sku?.code ?? it.sku_id ?? "-"}</code>
                       </td>
-                      <td>{[it.item_name, it.item_variant ?? sku?.name].filter(Boolean).join(" / ")}</td>
+                      <td>{[it.item_name ?? m?.name, it.item_variant ?? sku?.name].filter(Boolean).join(" / ")}</td>
                       <td class="num">{yen(it.unit_price_jpy)}</td>
                       <td class="num">{it.qty}</td>
                       <td class="num">{yen(it.unit_price_jpy * it.qty)}</td>
@@ -541,13 +551,7 @@ orders.get("/:shopId/orders/:orderId", requireOwner, async (c: AdminContext) => 
               <form method="post" action={`${base}/status`}>
                 <input type="hidden" name="status" value={shippable(order) ? "shipped" : "tracking"} />
                 <label for="tracking_carrier">{t("tracking.carrier")}</label>
-                <select id="tracking_carrier" name="tracking_carrier">
-                  {TRACKING_CARRIERS.map((k) => (
-                    <option value={k} selected={k === (order.tracking_carrier ?? "yamato")}>
-                      {carrierLabel(k)}
-                    </option>
-                  ))}
-                </select>
+                <CarrierSelect name="tracking_carrier" value={order.tracking_carrier ?? defaultCarrier(shop.settings)} />
                 <label for="tracking_number">{t("tracking.number")}</label>
                 <input id="tracking_number" name="tracking_number" value={order.tracking_number ?? ""} maxlength={60} inputmode="numeric" />
                 <p class="muted">{shippable(order) ? t("tracking.hint_paid") : t("tracking.hint_shipped")}</p>
