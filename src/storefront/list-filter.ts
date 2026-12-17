@@ -11,8 +11,6 @@
  * お店の画面・公開 API・テーマはここの読み取りと URL の組み立てだけを使う
  */
 
-/** 0150 が当たっていれば DB が複数のタグと価格の上下限を受ける */
-export const LIST_FILTERS_MIGRATION = "0150_product_list_filters";
 export const LIST_TAGS_MAX = 5;
 const TAG_CHARS_MAX = 50;
 /** 価格の上下限の URL の名前（Shopify の price_range の絞り込みと同じ） */
@@ -20,17 +18,14 @@ export const PRICE_GTE_PARAM = "filter.v.price.gte";
 export const PRICE_LTE_PARAM = "filter.v.price.lte";
 /** 選択肢の絞り込み（0153）の URL の名前の頭。後ろは 0094 の英字の鍵 */
 export const OPTION_PARAM_PREFIX = "filter.v.option.";
-export const LIST_OPTIONS_MIGRATION = "0153_product_option_stock";
 /** ブランドの絞り込みの URL の名前（Shopify の vendor の絞り込みと同じ） */
 export const VENDOR_PARAM = "filter.p.vendor";
 /** 商品の独自項目の絞り込み（0187）の URL の名前の頭。後ろは項目の鍵 */
 export const ATTR_PARAM_PREFIX = "filter.p.m.custom.";
-export const ATTR_FILTER_MIGRATION = "0187_product_attr_filter";
 export const LIST_ATTR_KEYS_MAX = 3;
 export const LIST_ATTR_VALUES_MAX = 10;
 /** セール中の絞り込みの URL の名前（0184。Shopify に同じものは無いので、SKU（variant）の条件として filter.v.*） */
 export const SALE_PARAM = "filter.v.sale";
-export const LIST_SALE_MIGRATION = "0184_product_sale_filter";
 /** ブランドの長さの上限（products.brand と同じ） */
 const VENDOR_CHARS_MAX = 100;
 const OPTION_KEY = /^[a-z][a-z0-9_]{0,31}$/;
@@ -57,8 +52,6 @@ export interface ListFilter {
 
 /** ?audience= の名前（その会員の条件の商品だけの一覧、0190） */
 export const AUDIENCE_PARAM = "audience";
-/** 0190: ふつうの一覧に混ぜない会員の条件と、その条件の商品だけの一覧 */
-export const LIST_EXCLUDE_MIGRATION = "0190_list_exclude_audiences";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** URL の audience → 会員の条件の id（uuid の形でなければ undefined。小文字にそろえる） */
 export function audienceParamOf(values: readonly string[] | undefined): string | undefined {

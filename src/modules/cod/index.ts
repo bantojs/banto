@@ -5,10 +5,9 @@
  * 代引き手数料はコアのお金の一本道（送料と同じ）: 計算はここ（codFee）と DB の banto_cod_fee が同じ決まりで行い、
  * 答え合わせの表（test/fixtures/cod-fee-cases.ts）で縛る。確定のとき DB が引き直し、1 円でも違えば確定しない。
  */
-import { COD_MIGRATION, moduleEnabled } from "../registry";
+import { moduleEnabled } from "../registry";
 import { FEE_MAX, FEE_MAX_TIERS, FEE_UPTO_MAX, feeOfRule, feeTiers, type FeeTier } from "../../commerce/payment-fees";
 
-export { COD_MIGRATION };
 export const COD_MODULE = "cod";
 export const COD_PROVIDER = "cod";
 /** 上限金額（合計・手数料込み）の既定。運送会社の代引きの一般的な上限 */

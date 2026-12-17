@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, MemoryStorage, appWith, memberLogin, memberMail } from "./helpers";
 import { forgetThemes } from "../src/themes/liquid/cache";
-import { MEMBER_CART_IMAGES_MIGRATION } from "../src/storefront/data";
 import { createPrivilegedDb } from "../src/db/privileged";
 
 /**
@@ -25,9 +24,9 @@ const files: Record<string, string> = {
   "templates/cart.liquid": `{% for item in cart.items %}<div class="line">{{ item.product_title }}:[{{ item.image.src }}]</div>{% endfor %}`,
 };
 
-function setup(applied?: string[]) {
+function setup() {
   forgetThemes();
-  const sb = new FakeSupabase(applied ? { appliedMigrations: applied } : {});
+  const sb = new FakeSupabase();
   sb.sitePlan = "paid";
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, { slug: "s", name: "S", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c", settings: { members_enabled: true, modules: { audiences: true }, customer_fields: [{ key: "rank", label: "ランク", type: "select", options: ["gold", "silver"] }] } });
@@ -98,13 +97,4 @@ describe("会員だけに見せる商品のカートの画像（0185）", () => 
     expect(rows.map((r) => r.storage_key).some((k) => k.includes("tee"))).toBe(true);
   });
 
-  it("0185 の前は今までどおり（会員にも出ない・落ちない）", async () => {
-    const pre = new FakeSupabase().appliedMigrations.filter((m) => m !== MEMBER_CART_IMAGES_MIGRATION);
-    const { app, mail, vipSku } = setup(pre);
-    const gold = new Browser(app, DOMAIN);
-    await memberLogin(gold, mail, "", "gold@example.com");
-    await gold.post("/cart/add", { sku_id: vipSku, qty: "1" });
-    const html = await (await gold.get("/cart")).text();
-    expect(html).toContain("VIP:[]");
-  });
 });

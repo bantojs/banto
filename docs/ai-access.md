@@ -394,7 +394,7 @@ HubSpot などの CRM や自社の顧客マスタと Banto の会員を結ぶた
 - 商品の読み取り（一覧・詳細・作成と更新の応答）には `audience`（`{ "id", "name" }` か `null`）・`audience_mode`・`audience_hide` が載ります。
 - `GET /api/v1/audiences`（MCP の `audiences_list`、`products:read`）: `{ "items": [{ "id", "name", "product_usable" }] }`。`product_usable` が false の条件は商品に付けられません。条件の中身は返しません。モジュールが OFF なら 409 `module_disabled`。
 - 公開中の商品に hide を付けると、その場でお店の一覧・検索・件数・サイトマップ・商品フィードから消えます。まとめて付ける前に、数件で見え方を確かめてください。
-- データベースの更新 `0144_api_product_audience` が要ります。当たるまでは、会員の条件の欄と `GET /audiences` を 409（`migration_required`）で断ります（欄を黙って捨てないため）。
+- データベースの更新 `0144_api_product_audience` が要ります（v0.14.0 からは土台に含まれます）。当たるまでは、会員の条件の欄と `GET /audiences` を 409（`migration_required`）で断ります（欄を黙って捨てないため）。
 
 ## 19. 商品の項目・会員の項目の定義（0145）
 
@@ -424,7 +424,7 @@ HubSpot などの CRM や自社の顧客マスタと Banto の会員を結ぶた
 - 形の検査はデータベースが行い、違えば 400 `invalid_fields:<何番目>:<理由>`（理由は `key`・`duplicate_key`・`type`・`label`・`options`・`options_not_select`・`public`・`card`・`filter`・`unknown_property`・`not_object`、配列でなければ `invalid_fields:not_array`、多すぎれば `invalid_fields:too_many`）で断ります。管理画面と違い、合わない行を黙って捨てません。前後の空白（全角スペース・タブ・改行を含む）は取り、文字数は 1 文字ずつ（絵文字も 1 文字）数えます。
 - 会員の項目はお客様の画面に出さないので、種類の `image`・`public: true`・`card: true`・`filter: true` は断ります。
 - GET は、保存されている定義を管理画面と同じ読み方で返します（管理画面で入れた古い形の行も同じに見えます）。
-- データベースの更新 `0145_api_field_definitions` が要ります。当たるまでは 409（`migration_required`）です。
+- データベースの更新 `0145_api_field_definitions` が要ります（v0.14.0 からは土台に含まれます）。当たるまでは 409（`migration_required`）です。
 
 ## 20. 商品の発売日・公開日・店頭のみ・検索用のキーワード（0146・0148・0149・0163）
 

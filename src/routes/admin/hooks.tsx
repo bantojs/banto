@@ -7,6 +7,8 @@ import { endpointSecret, signHookPayload, signPluginTicket } from "../../hooks/s
 import { asciiHookUrl, blockedHookTarget, externalHookUrl } from "../../hooks/target";
 import { ConnectConfirm, ConnectionCard, connectable, connectionOf, registerConnectRoutes, signingSecretFor } from "./connect";
 import { bundledPluginIdFromUrl, findBundledPlugin } from "../../plugins";
+import { GA4_MP_PLUGIN, GA4_MP_PURPOSE } from "../../modules/ga4/mp";
+import { GA4_MODULE } from "../../modules/ga4/ga4";
 import { t, tf, type MessageKey } from "../../i18n";
 import { EventChips, EventPicker, ScopeList, eventLabel } from "./purposes";
 import { formatDateTime } from "../../i18n/time";
@@ -16,10 +18,7 @@ import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
 import { moduleEnabled } from "../../modules/registry";
 import { EVENT_RELAY_MODULE, forgetRelayTargets } from "../../modules/event-relay/relay";
-import { migrated } from "../../db/migration-state";
 
-/** 失敗した配信を送り直す（hook_deliveries_retry、0186） */
-export const HOOK_RETRY_MIGRATION = "0186_hook_delivery_retry";
 /** 送り直しの結果の知らせ（?flash=retried&n=&skipped=） */
 function retryFlash(q: (k: string) => string | undefined): { kind: "ok" | "error"; text: string } | null {
   const code = q("flash");
@@ -189,14 +188,13 @@ hooks.get("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
   const shopId = param(c, "shopId");
   const shop = await loadShop(c, shopId, "integrations");
   if (!shop) return c.text(t("shop.not_found"), 404);
-  const [endpoints, deliveries, retryReady] = await Promise.all([
+  const [endpoints, deliveries] = await Promise.all([
     db.from<EndpointRow>("hook_endpoints").select("*", { eq: { shop_id: shopId }, order: "created_at.asc" }),
     db.from<DeliveryRow>("hook_deliveries").select("id,endpoint_id,event,status,attempts,last_status,last_error,created_at,next_attempt_at", { eq: { shop_id: shopId }, order: "created_at.desc", limit: 50 }),
-    migrated({ db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION),
   ]);
   const names = new Map(endpoints.map((e) => [e.id, e.name]));
-  // 送り直せる連携（0186 が当たっていて有効なもの）
-  const retryable = new Set(retryReady ? endpoints.filter((e) => e.enabled).map((e) => e.id) : []);
+  // 送り直せる連携（0186。有効なもの）
+  const retryable = new Set(endpoints.filter((e) => e.enabled).map((e) => e.id));
   const f = flash(c.req.query("flash"));
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("hooks.title")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("hooks.title") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "hooks" }}>
@@ -394,6 +392,15 @@ hooks.post("/:shopId/hooks", requireOwner, async (c: AdminContext) => {
   }
 });
 
+/**
+ * GA4 のサーバー送信（同梱プラグイン ga4_mp、0193）の送信先は GA4 の画面だけが付け外しする。ここで止める・消す・出来事を外すと、
+ * ブラウザは purchase を送らない（settings.analytics.mp）まま、どこからも購入が送られなくなるため（0195 の見直し）
+ */
+const isGa4Mp = (endpoint: { url: string }): boolean => bundledPluginIdFromUrl(endpoint.url) === GA4_MP_PLUGIN;
+/** モジュールが OFF のあいだは GA4 の画面が開けないので、ここで止める・消すのを許す（消すときは預けた API シークレットも消す） */
+const gaOnly = (endpoint: { url: string }, shop: { settings: Record<string, unknown> | null }): boolean => isGa4Mp(endpoint) && moduleEnabled(shop.settings, GA4_MODULE);
+const ga4Page = (shopId: string) => `/admin/shops/${shopId}/modules/ga4#mp`;
+
 async function loadEndpoint(c: AdminContext): Promise<{ shop: NonNullable<Awaited<ReturnType<typeof loadShop>>>; endpoint: EndpointRow } | null> {
   const { db } = owner(c);
   const shop = await loadShop(c, param(c, "shopId"), "integrations");
@@ -411,13 +418,12 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
   const { shop, endpoint } = data;
   const secret = sessionSecret(c);
   // つないだ連携（0088）は接続ごとの署名シークレットをプラグインに渡し済み。画面には出さない
-  const [conn, deliveries, retryReady] = await Promise.all([
+  const [conn, deliveries] = await Promise.all([
     connectionOf(c, endpoint.id),
     owner(c).db.from<DeliveryRow>("hook_deliveries").select("id,endpoint_id,event,status,attempts,last_status,last_error,created_at,next_attempt_at", { eq: { shop_id: shop.id, endpoint_id: endpoint.id }, order: "created_at.desc", limit: 20 }),
-    migrated({ db: owner(c).db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION),
   ]);
   // 失敗した配信を送り直す（0186）。有効な連携で、失敗した配信があるときだけ（表の 20 件より古い失敗もあるので別に 1 件だけ引く）
-  const anyFailed = retryReady && endpoint.enabled
+  const anyFailed = endpoint.enabled
     ? deliveries.some((d) => d.status === "failed") || (await owner(c).db.from<DeliveryRow>("hook_deliveries").select("id", { eq: { shop_id: shop.id, endpoint_id: endpoint.id, status: "failed" }, limit: 1 })).length > 0
     : false;
   const canRetry = anyFailed;
@@ -459,7 +465,13 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
       {conn ? <ConnectionCard shopId={shop.id} endpointId={endpoint.id} conn={conn} canReconnect={connectable(endpoint.manifest)} /> : null}
       {/* 登録・保存のときにマニフェストを読めなかった外部の送信先。プラグインの欄（設定・お店の行動を渡す等）が出ない理由を見せる */}
       {!endpoint.manifest && bundledPluginIdFromUrl(endpoint.url) === null ? <p class="muted">{t("hooks.manifest_absent")}</p> : null}
-      <EndpointForm action={base} endpoint={endpoint} manifest={endpoint.manifest} apps connected={Boolean(conn)} />
+      {gaOnly(endpoint, shop) ? (
+        <p class="notice">
+          {t("hooks.ga4_mp_managed")} <a href={ga4Page(shop.id)}>{t("mod.ga4.name")}</a>
+        </p>
+      ) : (
+        <EndpointForm action={base} endpoint={endpoint} manifest={endpoint.manifest} apps connected={Boolean(conn)} />
+      )}
       {relayOn && endpoint.manifest?.storefront_events ? <StorefrontEventsForm action={`${base}/storefront-events`} requested={endpoint.manifest.storefront_events} granted={endpoint.storefront_events ?? null} /> : null}
 
       {bundledPluginIdFromUrl(endpoint.url) === null ? (
@@ -524,6 +536,7 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
         </form>
       )}
 
+      {gaOnly(endpoint, shop) ? null : (
       <section class="card danger-zone">
         <h2>{t("hooks.danger")}</h2>
         <p class="muted">{t("hooks.delete_hint")}</p>
@@ -533,6 +546,7 @@ hooks.get("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =>
           </button>
         </form>
       </section>
+      )}
     </AdminLayout>,
   );
 });
@@ -542,6 +556,7 @@ hooks.post("/:shopId/hooks/:endpointId", requireOwner, async (c: AdminContext) =
   if (!data) return c.text(t("hooks.not_found"), 404);
   const { db } = owner(c);
   const { shop, endpoint } = data;
+  if (gaOnly(endpoint, shop)) return c.redirect(ga4Page(shop.id));
   const base = `/admin/shops/${shop.id}/hooks/${endpoint.id}`;
   const events = await eventsFromBody(c);
   const f = await formFields(c);
@@ -645,7 +660,6 @@ hooks.post("/:shopId/hooks/:endpointId/retry", requireOwner, async (c: AdminCont
   const { shop, endpoint } = data;
   const base = `/admin/shops/${shop.id}/hooks/${endpoint.id}`;
   const db = owner(c).db;
-  if (!(await migrated({ db, cache: c.get("adapters").cache }, HOOK_RETRY_MIGRATION))) return c.redirect(`${base}?flash=generic`);
   if (!endpoint.enabled) return c.redirect(`${base}?flash=retry_disabled#deliveries`);
   // ids はチェックボックスのくり返し
   const body = await c.req.parseBody({ all: true });
@@ -666,8 +680,17 @@ hooks.post("/:shopId/hooks/:endpointId/retry", requireOwner, async (c: AdminCont
 hooks.post("/:shopId/hooks/:endpointId/delete", requireOwner, async (c: AdminContext) => {
   const data = await loadEndpoint(c);
   if (!data) return c.text(t("hooks.not_found"), 404);
+  if (gaOnly(data.endpoint, data.shop)) return c.redirect(ga4Page(data.shop.id));
   const { db } = owner(c);
   await db.from("hook_endpoints").delete({ id: data.endpoint.id, shop_id: data.shop.id });
+  if (isGa4Mp(data.endpoint)) {
+    // GA4 のモジュールを OFF にした後に送信先を消すとき、預けた API シークレットも残さない（項目 settings が無ければ DB が断る。そのときは GA4 の画面で）
+    try {
+      await db.rpc("shop_secret_save", { p_shop_id: data.shop.id, p_purpose: GA4_MP_PURPOSE, p_secret_box: null });
+    } catch (e) {
+      if (!(e instanceof DbError)) throw e;
+    }
+  }
   return c.redirect(`/admin/shops/${data.shop.id}/hooks?flash=deleted`);
 });
 

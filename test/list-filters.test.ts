@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, MemoryStorage, appWith } from "./helpers";
-import { LIST_FILTERS_MIGRATION, listFilterOf, listTagsOf, priceParamOf } from "../src/storefront/list-filter";
+import { listFilterOf, listTagsOf, priceParamOf } from "../src/storefront/list-filter";
 import { categoryUrl, productsUrl } from "../src/storefront/urls";
 import { priceRangeFilter } from "../src/themes/liquid/objects";
 
@@ -78,16 +78,6 @@ describe("お店の画面", () => {
     expect(html).toContain('<input type="hidden" name="q" value="red"/>');
   });
 
-  it("0150 を当てる前は最初のタグだけで絞り、価格の欄を出さない（お店の画面は止めない）", async () => {
-    const s = setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== LIST_FILTERS_MIGRATION);
-    const res = await new Browser(s.app, BASE).get("/my-shop/products?tag=red&tag=sale&filter.v.price.gte=2000");
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("RED-S");
-    expect(html).toContain(">RED<");
-    expect(html).not.toContain('name="filter.v.price.gte"');
-  });
 });
 
 describe("公開 API", () => {
@@ -101,26 +91,6 @@ describe("公開 API", () => {
     expect(await api(s.app, "?tag=a&tag=b&tag=c&tag=d&tag=e&tag=f")).toMatchObject({ status: 400, body: { field: "tag" } });
   });
 
-  it("0150 を当てる前はタグ 2 つ以上・価格を 409 migration_required（黙って絞らずに返さない）。タグ 1 つは今までどおり", async () => {
-    const s = setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== LIST_FILTERS_MIGRATION);
-    expect(await api(s.app, "?tag=red&tag=sale")).toMatchObject({ status: 409, body: { error: "migration_required" } });
-    expect(await api(s.app, "?filter.v.price.gte=1")).toMatchObject({ status: 409 });
-    const one = await api(s.app, "?tag=sale");
-    expect(slugs(one.body)).toEqual(["blue-s", "red-s"]);
-    expect(one.body.price_max).toBeUndefined();
-  });
-
-  it("0150 の前: 絞り込みを求めた一覧と最初のタグだけの一覧でキャッシュを分ける（どちらの順でも）", async () => {
-    const a = setup();
-    a.sb.appliedMigrations = a.sb.appliedMigrations.filter((m) => m !== LIST_FILTERS_MIGRATION);
-    expect((await api(a.app, "?tag=red&tag=sale")).status).toBe(409);
-    expect((await api(a.app, "?tag=red")).status).toBe(200);
-    const b = setup();
-    b.sb.appliedMigrations = b.sb.appliedMigrations.filter((m) => m !== LIST_FILTERS_MIGRATION);
-    expect((await api(b.app, "?tag=red")).status).toBe(200);
-    expect((await api(b.app, "?tag=red&filter.v.price.lte=1500")).status).toBe(409);
-  });
 });
 
 describe("テーマ（Liquid）", () => {

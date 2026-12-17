@@ -4,7 +4,6 @@ import { DbError, type DbClient } from "../../db/client";
 import { planLimitOf } from "../../plan/limits";
 import { ADMIN_PAGE_SIZE, Pager, olderThan, readAfter, searchRows, splitPage } from "./paging";
 import { SearchBar, readSort, searchChips, searchHref, type SearchParams } from "./search";
-import { migrated } from "../../db/migration-state";
 import { UUID_RE } from "../../util/cursor";
 import { selectIn } from "../../db/select-in";
 import type { Filter } from "../../db/client";
@@ -17,7 +16,7 @@ import { SLUG_RE, formFields, mediaBaseUrl, owner, param, params, type AdminCont
 import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
 import { normalizeTags } from "../../products/tags";
-import { RELEASED_AT_MIGRATION, SALE_DATES_MIGRATION, SEARCH_KEYWORDS_MAX, SEARCH_KEYWORDS_MIGRATION, STORE_ONLY_MIGRATION, cleanAttributes, productFields, type ProductField } from "../../products/fields";
+import { SEARCH_KEYWORDS_MAX, cleanAttributes, productFields, type ProductField } from "../../products/fields";
 import { isoToZonedInput, zonedInputToIso } from "../../i18n/time";
 import { FIELD_IMAGE_SCRIPT, FieldImageInput, fieldImageUpload } from "./field-image";
 import { categoryOptions, loadCategories } from "./categories";
@@ -393,34 +392,14 @@ interface CatalogContext {
   fields: ProductField[];
   /** 会員限定にするときに選べる会員の条件（同梱モジュール audiences が ON で 0098 が当たっていれば。表示用の条件は除く） */
   audiences?: { id: string; name: string }[];
-  /** 発売日の欄（0146 が当たっていれば） */
-  releasedAt?: boolean;
-  /** 公開日の欄（0148 が当たっていれば） */
-  publishAt?: boolean;
-  /** 店頭のみの印（0149 が当たっていれば） */
-  storeOnly?: boolean;
-  /** 検索用のキーワードの欄（0163 が当たっていれば） */
-  searchKeywords?: boolean;
 }
 
 async function catalogContext(c: AdminContext, shop: ShopRow): Promise<CatalogContext> {
-  const deps = { db: owner(c).db, cache: c.get("adapters").cache };
-  const [categories, audiences, releasedAt, publishAt, storeOnly, searchKeywords] = await Promise.all([
-    loadCategories(owner(c).db, shop.id),
-    productAudiences(c, shop),
-    migrated(deps, RELEASED_AT_MIGRATION),
-    migrated(deps, SALE_DATES_MIGRATION),
-    migrated(deps, STORE_ONLY_MIGRATION),
-    migrated(deps, SEARCH_KEYWORDS_MIGRATION),
-  ]);
+  const [categories, audiences] = await Promise.all([loadCategories(owner(c).db, shop.id), productAudiences(c, shop)]);
   return {
     categories,
     fields: productFields(shop.settings),
     ...(audiences ? { audiences } : {}),
-    ...(releasedAt ? { releasedAt } : {}),
-    ...(publishAt ? { publishAt } : {}),
-    ...(storeOnly ? { storeOnly } : {}),
-    ...(searchKeywords ? { searchKeywords } : {}),
   };
 }
 
@@ -517,33 +496,21 @@ function ProductForm(props: { action: string; product?: ProductRow; catalog: Cat
           ) : null}
           <label for="brand">{t("product.brand")}</label>
           <input id="brand" type="text" name="brand" value={p?.brand ?? ""} maxlength={100} />
-          {props.catalog.searchKeywords ? (
-            <>
-              <input type="hidden" name="search_keywords_present" value="1" />
-              <label for="search_keywords">{t("product.search_keywords")}</label>
-              <input id="search_keywords" type="text" name="search_keywords" value={p?.search_keywords ?? ""} maxlength={SEARCH_KEYWORDS_MAX} />
-              <p class="muted">{t("product.search_keywords_hint")}</p>
-            </>
-          ) : null}
-          {props.catalog.storeOnly ? (
-            <>
-              <input type="hidden" name="store_only_present" value="1" />
-              <label>
-                <input type="checkbox" name="store_only" value="on" checked={p?.store_only === true} /> {t("product.store_only")}
-              </label>
-              <p class="muted">{t("product.store_only_hint")}</p>
-            </>
-          ) : null}
-          {props.catalog.releasedAt ? (
-            <>
-              <input type="hidden" name="released_present" value="1" />
-              <label for="released_at">{t("product.released_at")}</label>
-              <input id="released_at" type="datetime-local" name="released_at" value={isoToZonedInput(p?.released_at ?? null)} min="1990-01-01T00:00" />
-              {/* 開いたときの値（分まで）。変えていなければ書かない（API で入れた秒を、ほかの欄の保存で消さない） */}
-              <input type="hidden" name="released_orig" value={isoToZonedInput(p?.released_at ?? null)} />
-              <p class="muted">{t(props.catalog.publishAt ? "product.released_at_hint_sale" : "product.released_at_hint")}</p>
-            </>
-          ) : null}
+          <input type="hidden" name="search_keywords_present" value="1" />
+          <label for="search_keywords">{t("product.search_keywords")}</label>
+          <input id="search_keywords" type="text" name="search_keywords" value={p?.search_keywords ?? ""} maxlength={SEARCH_KEYWORDS_MAX} />
+          <p class="muted">{t("product.search_keywords_hint")}</p>
+          <input type="hidden" name="store_only_present" value="1" />
+          <label>
+            <input type="checkbox" name="store_only" value="on" checked={p?.store_only === true} /> {t("product.store_only")}
+          </label>
+          <p class="muted">{t("product.store_only_hint")}</p>
+          <input type="hidden" name="released_present" value="1" />
+          <label for="released_at">{t("product.released_at")}</label>
+          <input id="released_at" type="datetime-local" name="released_at" value={isoToZonedInput(p?.released_at ?? null)} min="1990-01-01T00:00" />
+          {/* 開いたときの値（分まで）。変えていなければ書かない（API で入れた秒を、ほかの欄の保存で消さない） */}
+          <input type="hidden" name="released_orig" value={isoToZonedInput(p?.released_at ?? null)} />
+          <p class="muted">{t("product.released_at_hint_sale")}</p>
         </div>
       <label for="tax_class">{t("tax.class")}</label>
       <select id="tax_class" name="tax_class">
@@ -598,14 +565,12 @@ function ProductForm(props: { action: string; product?: ProductRow; catalog: Cat
         <label>
           <input type="checkbox" name="published" value="on" checked={p?.published ?? false} /> {t("product.published")}
         </label>
-        {props.catalog.publishAt ? (
-          <label>
-            <input type="hidden" name="publish_present" value="1" />
-            {t("product.publish_at")} <input type="datetime-local" name="publish_at" value={isoToZonedInput(p?.publish_at ?? null)} aria-describedby="publish-at-hint" />
-            <input type="hidden" name="publish_orig" value={isoToZonedInput(p?.publish_at ?? null)} />
-            <span class="muted" id="publish-at-hint">{t("product.publish_at_hint")}</span>
-          </label>
-        ) : null}
+        <label>
+          <input type="hidden" name="publish_present" value="1" />
+          {t("product.publish_at")} <input type="datetime-local" name="publish_at" value={isoToZonedInput(p?.publish_at ?? null)} aria-describedby="publish-at-hint" />
+          <input type="hidden" name="publish_orig" value={isoToZonedInput(p?.publish_at ?? null)} />
+          <span class="muted" id="publish-at-hint">{t("product.publish_at_hint")}</span>
+        </label>
         <button type="submit">{t("product.save")}</button>
       </div>
     </form>

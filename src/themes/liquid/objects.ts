@@ -130,7 +130,7 @@ export function productFromSummary(u: UrlBase, p: ProductSummary) {
     // 発売日（0146、無ければ null）と、Shopify の名前の published_at（発売日、無ければ作成日。「NEW」の札はこれで）
     released_at: p.product.released_at ?? null,
     published_at: p.product.released_at ?? p.product.created_at,
-    coming_soon: p.saleDates === true && comingSoon(p.product),
+    coming_soon: comingSoon(p.product),
     // 一覧のカードの独自項目（0121。定義で card を付けた公開の項目だけが一覧に来る）
     ...productFieldsLiquid(u, p.attributes),
   };

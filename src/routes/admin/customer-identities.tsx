@@ -11,7 +11,6 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";
 import { DbError } from "../../db/client";
-import { migrated } from "../../db/migration-state";
 import { t, tf, type MessageKey } from "../../i18n";
 import { customerFields } from "../../customers/fields";
 import { parseCsv } from "../../util/csv";
@@ -20,7 +19,6 @@ import { owner, param, type AdminContext } from "./context";
 import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
 
-export const IDENTITY_IMPORT_MIGRATION = "0168_member_identity_import";
 /** 1 回の取り込みの上限（行・バイト）。DB には 500 行ずつ渡す */
 export const IDENTITY_IMPORT_MAX_ROWS = 5000;
 export const IDENTITY_IMPORT_MAX_BYTES = 1024 * 1024;
@@ -228,7 +226,6 @@ async function guard(c: AdminContext) {
   const shopId = param(c, "shopId");
   const shop = await loadShop(c, shopId, "admin");
   if (!shop) return null;
-  if (!(await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, IDENTITY_IMPORT_MIGRATION))) return null;
   return shop;
 }
 

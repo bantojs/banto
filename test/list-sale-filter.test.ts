@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, MemoryStorage, appWith } from "./helpers";
-import { LIST_SALE_MIGRATION, listFilterOf, saleParamOf } from "../src/storefront/list-filter";
+import { listFilterOf, saleParamOf } from "../src/storefront/list-filter";
 import { productsUrl } from "../src/storefront/urls";
 import { parseProductsLine, productsLine } from "../src/pages/blocks";
 import { forgetThemes } from "../src/themes/liquid/cache";
@@ -98,21 +98,6 @@ describe("お店の画面", () => {
     expect(both).not.toContain("COAT");
   });
 
-  it("0184 を当てる前は絞らず、札も出さない（すべての商品を「セール」と見せない）", async () => {
-    const s = setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== LIST_SALE_MIGRATION);
-    const html = await (await new Browser(s.app, BASE).get("/my-shop/products?filter.v.sale=1")).text();
-    expect(html).toContain("CAP");
-    expect(html).not.toContain("sale-filter");
-  });
-
-  it("0184 の前に短い検索の語とセール中を送っても落ちない（公開 API は 409）", async () => {
-    const s = setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== LIST_SALE_MIGRATION);
-    expect((await new Browser(s.app, BASE).get("/my-shop/products?filter.v.sale=1&q=ca")).status).toBe(200);
-    expect((await api(s.app, "?sale=1&q=ca")).status).toBe(409);
-  });
-
   it("セール中の商品が無いショップには札を出さない（Liquid の collection.filters にも出さない）", async () => {
     const s = setup();
     for (const k of s.sb.tables.skus) k["compare_at_price_jpy"] = null;
@@ -131,7 +116,7 @@ describe("お店の画面", () => {
 });
 
 describe("公開 API", () => {
-  it("sale=1 か filter.v.sale=1。sale はセール中の商品の数。読めない値は 400、0184 の前は 409", async () => {
+  it("sale=1 か filter.v.sale=1。sale はセール中の商品の数。読めない値は 400", async () => {
     const s = setup();
     const r = await api(s.app, "?sale=1");
     expect(slugs(r.body)).toEqual(["coat", "shirt"]);
@@ -141,10 +126,6 @@ describe("公開 API", () => {
     expect((await api(s.app, "?sale=maybe")).body).toMatchObject({ error: "invalid_request", field: "sale" });
     // セール中で絞っていれば短い検索の語も探す
     expect((await api(s.app, "?sale=1&q=co")).status).toBe(200);
-    // 0184 の前（当てたかは isolate で覚えるので、別のデプロイで）
-    const old = setup();
-    old.sb.appliedMigrations = old.sb.appliedMigrations.filter((m) => m !== LIST_SALE_MIGRATION);
-    expect((await api(old.app, "?sale=1")).status).toBe(409);
   });
 });
 

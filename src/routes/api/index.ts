@@ -103,13 +103,13 @@ api.get("/shops/:shop", async (c: Ctx) => {
  * 商品一覧。?tag=&category=&brand=&q=&updated_since=&sort=new|updated|price_asc|price_desc|name&limit=&offset=&cursor=
  * （limit は既定・上限 100）。category は子孫のカテゴリーを含む。
  * tag はくり返すとすべてを持つ商品（5 つまで）、価格は ?filter.v.price.gte= / lte=（円、一覧の価格 = いちばん安い SKU。0150、
- * 当たる前の DB では 409 migration_required。src/storefront/list-filter.ts）。
+ * src/storefront/list-filter.ts）。
  * ページ送りは cursor（前の応答の next_cursor）。offset は 10,000 まで（docs/headless.md）。
  * q は空白で語に分けて、すべての語を含む商品（5 語まで、0161）。3 文字以上の語が 1 つも無ければタグ・カテゴリー・ブランドの絞り込みと一緒のときだけ。
  * total は最初のページ（cursor も offset も無いとき）だけ、10,000 まで数える（超えたら total_capped: true、2 ページ目からは null）。検索の語があるときの offset は 1,000 まで。
  * tags はショップ全体（絞り込み前）のタグと件数（多い順に 200 件まで）、price_max はいちばん高い一覧の価格（0150 から）、brands はブランドと件数（0162 から）で、連携側の絞り込み UI に使う。
  * ブランドは brand か filter.p.vendor（お店の画面と同じ名前）。
- * セール中（通常価格のある SKU を 1 つでも持つ商品）だけは sale=1 か filter.v.sale=1（0184 から。当たる前は 409 migration_required）。sale はセール中の商品の数。
+ * セール中（通常価格のある SKU を 1 つでも持つ商品）だけは sale=1 か filter.v.sale=1（0184）。sale はセール中の商品の数。
  * 商品の独自項目は filter.p.m.custom.<鍵>=<値>（0187 から。絞り込みに使う公開の選択肢の項目だけ、くり返すと同じ鍵はどれか・鍵どうしはすべて）。attrs は鍵 × 値ごとの数。
  */
 api.get("/shops/:shop/products", async (c: Ctx) => {
@@ -131,12 +131,10 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
   const first = !cursor && !query.offset;
   const [page, facets] = await Promise.all([sf.productPage(shop, query, categories, { cursor, count: first, listing: true }), d.sf.productFacets(shop, categories)]);
   if (!page) return c.json({ error: "invalid_request", field: "cursor" }, 400);
-  // タグ 2 つ以上・価格は 0150 から（黙って絞らずに返さない）
-  if (page.filtersIgnored || page.optionsIgnored || page.saleIgnored || page.attrsIgnored || page.audienceIgnored) return c.json({ error: "migration_required" }, 409);
   const catById = new Map(categories.map((x) => [x.id, x]));
   const cardFields = productFields(shop.settings).filter((f) => f.card);
   return c.json({
-    products: page.items.map(({ product, image, minPrice, compareAt, attributes, saleDates }) => ({
+    products: page.items.map(({ product, image, minPrice, compareAt, attributes }) => ({
       id: product.id,
       slug: product.slug,
       name: product.name,
@@ -154,7 +152,7 @@ api.get("/shops/:shop/products", async (c: Ctx) => {
       updated_at: product.updated_at,
       /** 発売日（0146、無ければ null）。新着順（sort=new）はこの日、無ければ created_at */
       released_at: product.released_at ?? null,
-      coming_soon: saleDates === true && comingSoon(product),
+      coming_soon: comingSoon(product),
     })),
     total: page.total,
     total_capped: page.totalCapped,

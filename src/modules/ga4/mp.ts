@@ -15,7 +15,6 @@ export { ga4MpOn } from "./ga4";
 
 export const GA4_MP_PURPOSE = "ga4_mp";
 export const GA4_MP_PLUGIN = "ga4_mp";
-export const GA4_MP_MIGRATION = "0193_ga4_mp";
 export const GA4_MP_URL = "https://www.google-analytics.com/mp/collect";
 export const GA4_MP_EVENTS = ["order.created", "order.cancelled"] as const;
 

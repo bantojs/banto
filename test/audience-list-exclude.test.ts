@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, appWith, memberLogin, memberMail } from "./helpers";
 import { issueTokens } from "../src/members/auth";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 import { productBlocksOf, productsLine } from "../src/pages/blocks";
 import { markdownToHtml } from "../src/pages/markdown";
 import { pageEditorClient } from "../src/content/editor-client";
@@ -17,8 +16,8 @@ afterEach(() => {
   dispose = null;
 });
 
-function setup(opts: { applied?: string[]; exclude?: string[] } = {}) {
-  const sb = new FakeSupabase(opts.applied ? { appliedMigrations: opts.applied } : {});
+function setup(opts: { exclude?: string[] } = {}) {
+  const sb = new FakeSupabase();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, {
     slug: "my-shop", name: "S", published: true, legal_notice: "a", privacy_policy: "b", return_policy: "c",
@@ -89,14 +88,6 @@ describe("ふつうの一覧に混ぜない会員の条件（0190）", () => {
     expect(slugsIn(await (await gold.get("/my-shop/products")).text())).toEqual(["early", "tee"]);
   });
 
-  it("0190 の前は今までどおり（混ぜない設定は効かず、?audience= は空）", async () => {
-    const { app, mail } = setup({ exclude: [GOLD], applied: BUNDLED_MIGRATIONS.filter((v) => v !== "0190_list_exclude_audiences") });
-    const gold = new Browser(app, BASE);
-    await memberLogin(gold, mail, "/my-shop", "gold@example.com");
-    expect(slugsIn(await (await gold.get("/my-shop/products")).text())).toEqual(["apponly", "early", "tee", "vip"]);
-    expect(slugsIn(await (await gold.get(`/my-shop/products?audience=${GOLD}`)).text())).toEqual([]);
-  });
-
   it("ヘッドレス: 会員トークンの一覧も外し、件数もその後の数。audience= はその条件だけ。形の違う audience は 400", async () => {
     const { app, shop, sb } = setup({ exclude: [GOLD] });
     const goldId = String(sb.tables.customers.find((c) => c["email"] === "gold@example.com")!["id"]);
@@ -113,7 +104,7 @@ describe("ふつうの一覧に混ぜない会員の条件（0190）", () => {
     expect((await get("/products?audience=nope", tok)).status).toBe(400);
   });
 
-  it("管理画面: 条件に印を付けて保存する。0190 の前は欄を出さない", async () => {
+  it("管理画面: 条件に印を付けて保存する", async () => {
     const { app, shop, sb } = setup();
     const b = await Browser.loggedIn(app, "owner@example.com", "password-123");
     const base = `/admin/shops/${shop.id}/modules/audiences`;
@@ -125,9 +116,6 @@ describe("ふつうの一覧に混ぜない会員の条件（0190）", () => {
     expect((sb.tables.shops[0]!["settings"] as Record<string, unknown>)["audiences_list_exclude"]).toEqual([GOLD]);
     await b.post(`${base}/list-exclude`, {});
     expect((sb.tables.shops[0]!["settings"] as Record<string, unknown>)["audiences_list_exclude"]).toEqual([]);
-    const before = setup({ applied: BUNDLED_MIGRATIONS.filter((v) => v !== "0190_list_exclude_audiences") });
-    const b2 = await Browser.loggedIn(before.app, "owner@example.com", "password-123");
-    expect(await (await b2.get(`/admin/shops/${before.shop.id}/modules/audiences`)).text()).not.toContain("ふつうの一覧に混ぜない条件");
   });
 
   it("本文の ::: products audience=<条件> を読み書きできる（似た商品とは組み合わせない・形の違う値は受けない）", () => {

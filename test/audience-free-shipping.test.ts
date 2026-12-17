@@ -6,7 +6,6 @@ import { audienceFreeRules, freeShippingTarget, memberFreeOverHint, parseShippin
 import { freeShippingObject } from "../src/routes/storefront/liquid";
 import { publicShopSettings } from "../src/storefront/data";
 import { audienceFreeRulesFromForm } from "../src/routes/admin/shops";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 
 /** 会員の条件ごとの送料無料の金額（0171、docs/audiences.md「会員の条件ごとの送料無料」） */
 
@@ -112,8 +111,8 @@ afterEach(() => {
   externalHosts.clear();
 });
 
-function setup(opts: { rules?: unknown[]; modules?: boolean; migrations?: string[] } = {}) {
-  const sb = new FakeSupabase(opts.migrations ? { appliedMigrations: opts.migrations } : {});
+function setup(opts: { rules?: unknown[]; modules?: boolean } = {}) {
+  const sb = new FakeSupabase();
   const stripe = new FakeStripe();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, {
@@ -203,14 +202,11 @@ describe("会員の条件ごとの送料無料（お店の画面）", () => {
     expect(sb.memberFreeShippingCalls).toBe(1);
   });
 
-  it("モジュールが OFF・0171 の前・ゲストは DB に聞かない（送料の案内にも出さない）", async () => {
+  it("モジュールが OFF・ゲストは DB に聞かない（送料の案内にも出さない）", async () => {
     const off = setup({ modules: false });
     expect((await confirmAs(off.app, off.mail, off.teeM.id, 1, "gold@example.com")).html).not.toContain("会員特典で送料無料");
     expect(off.sb.memberFreeShippingCalls ?? 0).toBe(0);
     expect(await (await off.app.request(`${BASE}/my-shop/shipping`)).text()).not.toContain("ゴールド会員");
-    const before = setup({ migrations: BUNDLED_MIGRATIONS.filter((v) => v < "0171") });
-    expect((await confirmAs(before.app, before.mail, before.teeM.id, 1, "gold@example.com")).html).not.toContain("会員特典で送料無料");
-    expect(before.sb.memberFreeShippingCalls ?? 0).toBe(0);
     const on = setup();
     await confirmAs(on.app, on.mail, on.teeM.id, 1, null);
     expect(on.sb.memberFreeShippingCalls ?? 0).toBe(0);

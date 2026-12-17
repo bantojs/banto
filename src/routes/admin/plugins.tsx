@@ -9,7 +9,6 @@ import { publicBaseUrl } from "../common";
 import { owner, param, type AdminContext } from "./context";
 import { requireOwner } from "./auth";
 import { loadShop } from "./shops";
-import { paymentFeesReady } from "./payment-fees";
 import { ipnTopicAllowlist } from "../webhooks/amazon-pay";
 
 /**
@@ -36,9 +35,9 @@ plugins.get("/:shopId/plugins", requireOwner, async (c: AdminContext) => {
   const ipnAllow = ipnTopicAllowlist(cfg);
   const ipnAllowNone = ipnAllow.arns.length === 0 && ipnAllow.accounts.length === 0;
   const base = publicBaseUrl(c);
-  // KOMOJU の支払い方法ごとの手数料（0170）の入口。設定の項目 settings を持つ人だけ・0170 の後だけ
+  // KOMOJU の支払い方法ごとの手数料（0170）の入口。設定の項目 settings を持つ人だけ
   const access = c.get("shopAccess");
-  const feesLink = (!access || access.role !== "member" || access.perms.includes("settings")) && (await paymentFeesReady(c));
+  const feesLink = !access || access.role !== "member" || access.perms.includes("settings");
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("plugins.title")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("plugins.title") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "plugins" }}>
       <PageHead title={t("plugins.title")} sub={t("plugins.intro")}>

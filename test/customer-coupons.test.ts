@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, appWith } from "./helpers";
-import { BUNDLED_MIGRATIONS } from "../src/db/migrations";
 import { generateApiToken, hashApiToken, tokenPrefix } from "../src/api/tokens";
 import { couponCursorOf, readCouponCursor } from "../src/coupons/customer-grants";
 
@@ -13,8 +12,8 @@ const CID = "00000000-0000-4000-a000-000000000001";
 const OTHER = "00000000-0000-4000-a000-000000000002";
 const gid = (n: number) => `00000000-0000-4000-c000-${String(n).padStart(12, "0")}`;
 
-function setup(opts: { coupons?: boolean; migrations?: string[] } = {}) {
-  const sb = new FakeSupabase(opts.migrations ? { appliedMigrations: opts.migrations } : {});
+function setup(opts: { coupons?: boolean } = {}) {
+  const sb = new FakeSupabase();
   const owner = sb.addUser("owner@example.com", "password-123", { owner: true });
   const shop = sb.addShop(owner.id, { slug: "my-shop", name: "マイショップ", settings: { members_enabled: true, modules: { coupons: opts.coupons ?? true } } });
   sb.tables.customers.push({ id: CID, shop_id: shop.id, email: "hanako@example.com", name: "佐藤 花子", attributes: {}, created_at: "2026-10-01T00:00:00Z" });
@@ -95,13 +94,12 @@ describe("会員の詳細のクーポン（0191）", () => {
     expect((await b.get(`${detail}?coupons_after=1~${gid(1)}`)).status).toBe(200);
   });
 
-  it("モジュール coupons が OFF・0191 の前は欄を出さない", async () => {
-    for (const s of [setup({ coupons: false }), setup({ migrations: BUNDLED_MIGRATIONS.filter((v) => v !== "0191_customer_coupon_grants") })]) {
-      const b = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
-      const html = await (await b.get(s.detail)).text();
-      expect(html).not.toContain("BDAY-NEW");
-      expect(html).not.toContain('id="coupons"');
-    }
+  it("モジュール coupons が OFF なら欄を出さない", async () => {
+    const s = setup({ coupons: false });
+    const b = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
+    const html = await (await b.get(s.detail)).text();
+    expect(html).not.toContain("BDAY-NEW");
+    expect(html).not.toContain('id="coupons"');
   });
 
   it("キャンペーンの発行済みの一覧: 「会員（1 人）」は項目 customers のある人にだけ会員の詳細へのリンク（名前・メールは出さない）", async () => {
@@ -148,7 +146,7 @@ describe("REST GET /api/v1/customers/{id}/coupons（0191）", () => {
     expect((await get(app, tok, `/customers/${CID}/coupons?after=nope`)).status).toBe(400);
   });
 
-  it("スコープが無い・ほかの会員の形でない id・モジュールが OFF・0191 の前は断る", async () => {
+  it("スコープが無い・ほかの会員の形でない id・モジュールが OFF は断る", async () => {
     const { sb, shop, app } = setup();
     const ownerId = String(sb.tables.shops.find((s) => s["id"] === shop.id)!["owner_id"]);
     expect((await get(app, await issue(sb, shop.id, ownerId, ["customers:read"]), `/customers/${CID}/coupons`)).status).toBe(401);
@@ -158,9 +156,6 @@ describe("REST GET /api/v1/customers/{id}/coupons（0191）", () => {
     const off = setup({ coupons: false });
     const offOwner = String(off.sb.tables.shops[0]!["owner_id"]);
     expect((await get(off.app, await issue(off.sb, off.shop.id, offOwner, ["coupons:read"]), `/customers/${CID}/coupons`)).json.error?.code).toBe("conflict");
-    const old = setup({ migrations: BUNDLED_MIGRATIONS.filter((v) => v !== "0191_customer_coupon_grants") });
-    const oldOwner = String(old.sb.tables.shops[0]!["owner_id"]);
-    expect((await get(old.app, await issue(old.sb, old.shop.id, oldOwner, ["coupons:read"]), `/customers/${CID}/coupons`)).json.error?.code).toBe("migration_required");
   });
 
   it("続きの印は作った日時と id の組。形の違うものは読まない", () => {

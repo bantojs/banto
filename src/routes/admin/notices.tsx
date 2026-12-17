@@ -1,15 +1,11 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../../app";
 import { DbError } from "../../db/client";
-import { migrated } from "../../db/migration-state";
 import { t, type MessageKey } from "../../i18n";
 import {
   DEFAULT_NOTICE_TEXTS,
   NOTICE_KINDS,
   NOTICE_SUBJECT_MAX,
-  NOTICE_TEXTS_MIGRATION,
-  LINE_NOTICE_LINKS_MIGRATION,
-  PAYMENT_REMINDER_MIGRATION,
   defaultLineText,
   checkNoticeText,
   fillNotice,
@@ -41,15 +37,12 @@ export const notices = new Hono<AppEnv>();
 export const ORDER_KINDS: readonly NoticeKind[] = ["order_paid", "order_shipped"];
 export const TRYON_KINDS: readonly NoticeKind[] = ["tryon_requested", "tryon_ready", "tryon_reminder", "tryon_extended", "tryon_cancelled"];
 /** この画面で扱う知らせ。お店で試着はモジュールが ON のショップと、OFF でも直した文面が残っているとき（見て・既定に戻せるように） */
-export const kindsFor = (settings: Record<string, unknown> | null | undefined, rows: readonly NoticeTextRow[] = [], reminders = false): readonly NoticeKind[] => [
+export const kindsFor = (settings: Record<string, unknown> | null | undefined, rows: readonly NoticeTextRow[] = []): readonly NoticeKind[] => [
   ...ORDER_KINDS,
   ...(moduleEnabled(settings, "store_tryon") || rows.some((r) => (TRYON_KINDS as readonly string[]).includes(r.kind)) ? TRYON_KINDS : []),
-  // お支払いのお願い（0181。reminders = 当てたか）: 送る設定にしたショップと、直した文面が残っているとき
-  ...(reminders && (settings?.["payment_reminder"] === true || rows.some((r) => r.kind === "payment_reminder")) ? (["payment_reminder"] as const) : []),
+  // お支払いのお願い（0181）: 送る設定にしたショップと、直した文面が残っているとき
+  ...(settings?.["payment_reminder"] === true || rows.some((r) => r.kind === "payment_reminder") ? (["payment_reminder"] as const) : []),
 ];
-
-/** お支払いのお願い（0181）を当てたか（kindsFor の reminders） */
-export const remindersReady = (c: AdminContext): Promise<boolean> => migrated({ db: owner(c).db, cache: c.get("adapters").cache }, PAYMENT_REMINDER_MIGRATION);
 
 /** 見本の値（プレビューと LINE のテスト送信） */
 export function sampleValues(kind: NoticeKind, shopName: string): Record<string, string> {
@@ -106,22 +99,17 @@ interface Draft {
 
 async function renderPage(c: AdminContext, shop: { id: string; name: string; settings: Record<string, unknown> | null }, draft: Draft | null, status: 200 | 400 = 200) {
   const db = owner(c).db;
-  const enabled = await migrated({ db, cache: c.get("adapters").cache }, NOTICE_TEXTS_MIGRATION);
-  // LINE の注文の知らせのリンク（0179）。当てるまで差し込みの一覧・既定の文面に出さない
-  const lineLinks = enabled && (await migrated({ db, cache: c.get("adapters").cache }, LINE_NOTICE_LINKS_MIGRATION));
-  // お支払いのお願い（0181）。当てるまで欄を出さない
-  const reminders = enabled && (await migrated({ db, cache: c.get("adapters").cache }, PAYMENT_REMINDER_MIGRATION));
-  const rows = enabled ? await db.from<NoticeTextRow>("shop_notice_texts").select("kind,channel,subject,body", { eq: { shop_id: shop.id } }) : [];
+  const rows = await db.from<NoticeTextRow>("shop_notice_texts").select("kind,channel,subject,body", { eq: { shop_id: shop.id } });
   const stale = staleNoticeTexts(rows);
   const flash = c.req.query("flash");
   const base = `/admin/shops/${shop.id}/notices`;
   const section = (kind: NoticeKind, channel: NoticeChannel) => {
-    const spec = noticeSpec(kind, channel, lineLinks);
+    const spec = noticeSpec(kind, channel);
     const row = rows.find((r) => r.kind === kind && r.channel === channel);
     const def = DEFAULT_NOTICE_TEXTS[kind];
     const mine = draft && draft.kind === kind && draft.channel === channel ? draft : null;
     const subject = mine ? (mine.subject ?? "") : channel === "mail" ? (row?.subject ?? def.mail.subject) : "";
-    const body = mine ? mine.body : (row?.body ?? (channel === "mail" ? def.mail.body : defaultLineText(kind, lineLinks)));
+    const body = mine ? mine.body : (row?.body ?? (channel === "mail" ? def.mail.body : defaultLineText(kind)));
     const preview = fillNotice(body, sampleValues(kind, shop.name));
     const id = `${kind}-${channel}`;
     return (
@@ -175,47 +163,35 @@ async function renderPage(c: AdminContext, shop: { id: string; name: string; set
       {flash === "reset" ? <p class="notice">{t("notices.reset_done")}</p> : null}
       <NotSavedNotice flash={flash} />
       <p>{t("notices.intro")}</p>
-      {!enabled ? (
-        <p class="notice">
-          {t("notices.needs_update")} <a href="/admin/update">{t("inventory.open_update")}</a>
-        </p>
-      ) : (
-        <>
-        {lineLinks ? (
-          <form method="post" action={`${base}/line-style`} class="card" id="line-style">
-            <h2>{t("notices.line_style_title")}</h2>
-            <p class="muted">{t("notices.line_style_intro")}</p>
-            {LINE_NOTICE_STYLES.map((v) => (
-              <label>
-                <input type="radio" name="line_style" value={v} checked={lineNoticeStyle(shop.settings?.["line_notice_style"]) === v} /> {t(`notices.line_style_${v}` as MessageKey)}
-              </label>
-            ))}
-            <p>
-              <button type="submit">{t("notices.save")}</button>
-            </p>
-          </form>
-        ) : null}
-        {reminders ? (
-          <form method="post" action={`${base}/payment-reminder`} class="card" id="payment-reminder">
-            <h2>{t("notices.payment_reminder_title")}</h2>
-            <p class="muted">{t("notices.payment_reminder_intro")}</p>
-            <label>
-              <input type="checkbox" name="on" value="1" checked={shop.settings?.["payment_reminder"] === true} /> {t("notices.payment_reminder_on")}
-            </label>
-            <p>
-              <button type="submit">{t("notices.save")}</button>
-            </p>
-          </form>
-        ) : null}
-        {kindsFor(shop.settings, rows, reminders).map((kind) => (
-          <section>
-            <h2>{t(`notices.kind.${kind}` as MessageKey)}</h2>
-            {section(kind, "mail")}
-            {section(kind, "line")}
-          </section>
+      <form method="post" action={`${base}/line-style`} class="card" id="line-style">
+        <h2>{t("notices.line_style_title")}</h2>
+        <p class="muted">{t("notices.line_style_intro")}</p>
+        {LINE_NOTICE_STYLES.map((v) => (
+          <label>
+            <input type="radio" name="line_style" value={v} checked={lineNoticeStyle(shop.settings?.["line_notice_style"]) === v} /> {t(`notices.line_style_${v}` as MessageKey)}
+          </label>
         ))}
-        </>
-      )}
+        <p>
+          <button type="submit">{t("notices.save")}</button>
+        </p>
+      </form>
+      <form method="post" action={`${base}/payment-reminder`} class="card" id="payment-reminder">
+        <h2>{t("notices.payment_reminder_title")}</h2>
+        <p class="muted">{t("notices.payment_reminder_intro")}</p>
+        <label>
+          <input type="checkbox" name="on" value="1" checked={shop.settings?.["payment_reminder"] === true} /> {t("notices.payment_reminder_on")}
+        </label>
+        <p>
+          <button type="submit">{t("notices.save")}</button>
+        </p>
+      </form>
+      {kindsFor(shop.settings, rows).map((kind) => (
+        <section>
+          <h2>{t(`notices.kind.${kind}` as MessageKey)}</h2>
+          {section(kind, "mail")}
+          {section(kind, "line")}
+        </section>
+      ))}
     </AdminLayout>,
     status,
   );
@@ -232,7 +208,6 @@ notices.post("/:shopId/notices/payment-reminder", requireOwner, async (c: AdminC
   const shop = await loadShop(c, param(c, "shopId"), "settings");
   if (!shop) return c.text(t("shop.not_found"), 404);
   const base = `/admin/shops/${shop.id}/notices`;
-  if (!(await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, PAYMENT_REMINDER_MIGRATION))) return c.text(t("error.generic"), 400);
   const f = await formFields(c);
   const on = f.on === "1";
   try {
@@ -251,7 +226,7 @@ notices.post("/:shopId/notices/line-style", requireOwner, async (c: AdminContext
   const base = `/admin/shops/${shop.id}/notices`;
   const f = await formFields(c);
   const style = LINE_NOTICE_STYLES.find((v) => v === f.line_style);
-  if (!style || !(await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, LINE_NOTICE_LINKS_MIGRATION))) return c.text(t("error.generic"), 400);
+  if (!style) return c.text(t("error.generic"), 400);
   try {
     await updateShop(c, shop.id, { settings: { ...(shop.settings ?? {}), line_notice_style: style } });
   } catch (e) {
@@ -267,7 +242,7 @@ notices.post("/:shopId/notices", requireOwner, async (c: AdminContext) => {
   const base = `/admin/shops/${shop.id}/notices`;
   const f = await formFields(c);
   // 既定に戻すのはどの知らせでも（モジュールを OFF にしたあとに残った文面も消せる）。保存は画面に出す知らせだけ
-  const kind = (f.action === "reset" ? NOTICE_KINDS : kindsFor(shop.settings, [], await remindersReady(c))).find((k) => k === f.kind);
+  const kind = (f.action === "reset" ? NOTICE_KINDS : kindsFor(shop.settings)).find((k) => k === f.kind);
   const channel = f.channel === "mail" || f.channel === "line" ? f.channel : null;
   if (!kind || !channel) return c.text(t("error.generic"), 400);
   const db = owner(c).db;
@@ -278,8 +253,7 @@ notices.post("/:shopId/notices", requireOwner, async (c: AdminContext) => {
   const subject = channel === "mail" ? (f.subject ?? "") : null;
   const body = f.body ?? "";
   // 画面でも同じ決まりで確かめて、書いた文を残したまま理由を出す（DB も同じ決まりで断る）
-  const lineLinks = await migrated({ db, cache: c.get("adapters").cache }, LINE_NOTICE_LINKS_MIGRATION);
-  const err = checkNoticeText(kind, channel, subject, body, lineLinks);
+  const err = checkNoticeText(kind, channel, subject, body);
   if (err) return renderPage(c, shop, { kind, channel, subject, body, error: err }, 400);
   try {
     await db.rpc("notice_text_set", { p_shop_id: shop.id, p_kind: kind, p_channel: channel, p_subject: subject, p_body: body });

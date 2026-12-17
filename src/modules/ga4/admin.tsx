@@ -6,10 +6,9 @@ import { t } from "../../i18n";
 import { AdminLayout, PageHead } from "../../routes/admin/layout";
 import { formFields, owner, param, type AdminContext } from "../../routes/admin/context";
 import { can } from "../../routes/admin/access";
-import { migrated } from "../../db/migration-state";
 import { sealSecret } from "../../members/secret-box";
 import { bundledPluginUrl } from "../../plugins/types";
-import { GA4_MP_EVENTS, GA4_MP_MIGRATION, GA4_MP_PLUGIN, GA4_MP_PURPOSE, ga4Mp, ga4MpOn } from "./mp";
+import { GA4_MP_EVENTS, GA4_MP_PLUGIN, GA4_MP_PURPOSE, ga4Mp, ga4MpOn } from "./mp";
 import { requireOwner } from "../../routes/admin/auth";
 import { loadShop } from "../../routes/admin/shops";
 import { moduleEnabled } from "../registry";
@@ -35,7 +34,7 @@ ga4Admin.get("/", requireOwner, async (c: AdminContext) => {
   const flash = c.req.query("flash");
   const id = ga4Id(shop.settings);
   // サーバーから送る（0193）: 秘密の保存は integrations、設定の印は settings（この画面）の項目
-  const mpAvailable = can(c.get("shopAccess"), "integrations") && can(c.get("shopAccess"), "settings") && (await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, GA4_MP_MIGRATION));
+  const mpAvailable = can(c.get("shopAccess"), "integrations") && can(c.get("shopAccess"), "settings");
   const mpOn = ga4MpOn(shop.settings);
   return c.html(
     <AdminLayout title={`${shop.name} · ${t("mod.ga4.name")}`} nav crumbs={[{ label: shop.name, href: `/admin/shops/${shop.id}` }, { label: t("modules.title"), href: `/admin/shops/${shop.id}/modules` }, { label: t("mod.ga4.name") }]} shopTabs={{ shop: { id: shop.id, name: shop.name, settings: shop.settings }, access: c.get("shopAccess"), active: "modules", here: "ga4" }}>
@@ -101,10 +100,11 @@ ga4Admin.post("/", requireOwner, async (c: AdminContext) => {
 });
 
 /** サーバーから送る（0193）。秘密を開ける鍵はサイトの秘密（DB に鍵は無い）、受け手は同梱プラグイン ga4_mp の送信先 */
-async function mpScope(c: AdminContext): Promise<ShopRow | null> {
+/** moduleOff: モジュールを OFF にした後でも、預けた API シークレットを消せるように（消すだけ。入れるのは ON のときだけ） */
+async function mpScope(c: AdminContext, opts: { moduleOff?: boolean } = {}): Promise<ShopRow | null> {
   const shop = await loadShop(c, param(c, "shopId"), "integrations");
-  if (!shop || !moduleEnabled(shop.settings, GA4_MODULE) || !can(c.get("shopAccess"), "settings")) return null;
-  return (await migrated({ db: owner(c).db, cache: c.get("adapters").cache }, GA4_MP_MIGRATION)) ? shop : null;
+  if (!shop || (!opts.moduleOff && !moduleEnabled(shop.settings, GA4_MODULE)) || !can(c.get("shopAccess"), "settings")) return null;
+  return shop;
 }
 
 const analyticsOf = (settings: Record<string, unknown> | null | undefined): Record<string, unknown> => {
@@ -142,7 +142,7 @@ ga4Admin.post("/mp", requireOwner, async (c: AdminContext) => {
 });
 
 ga4Admin.post("/mp/delete", requireOwner, async (c: AdminContext) => {
-  const shop = await mpScope(c);
+  const shop = await mpScope(c, { moduleOff: true });
   if (!shop) return c.notFound();
   const base = `/admin/shops/${shop.id}/modules/ga4`;
   const { db } = owner(c);

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { BASE, Browser, MemoryStorage, appWith } from "./helpers";
-import { LIST_OPTIONS_MIGRATION } from "../src/storefront/list-filter";
 import { productsUrl } from "../src/storefront/urls";
 import { forgetThemes } from "../src/themes/liquid/cache";
 
@@ -60,28 +59,16 @@ describe("お店の画面", () => {
     expect(html).toContain('href="/my-shop/products?filter.v.option.color=red&amp;filter.v.option.color=blue"');
   });
 
-  it("0153 を当てる前は選択肢で絞らず、札を出さない（お店の画面は止めない）", async () => {
-    const s = setup();
-    s.sb.appliedMigrations = s.sb.appliedMigrations.filter((m) => m !== LIST_OPTIONS_MIGRATION);
-    const res = await new Browser(s.app, BASE).get("/my-shop/products?filter.v.option.color=red");
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("BAG");
-    expect(html).not.toContain('data-option="color"');
-  });
 });
 
 describe("公開 API", () => {
-  it("filter.v.option.<key>・件数の options。鍵が多すぎ・読めない鍵は 400、0153 の前は 409", async () => {
+  it("filter.v.option.<key>・件数の options。鍵が多すぎ・読めない鍵は 400", async () => {
     const s = setup();
     const r = await api(s.app, "?filter.v.option.color=blue&filter.v.option.size=S");
     expect(slugs(r.body)).toEqual(["shirt"]);
     expect(r.body.options).toEqual(expect.arrayContaining([{ key: "color", value: "blue", count: 2 }, { key: "color", value: "red", count: 1 }]));
     expect(await api(s.app, "?filter.v.option.a=1&filter.v.option.b=1&filter.v.option.c=1&filter.v.option.d=1")).toMatchObject({ status: 400, body: { field: "filter.v.option" } });
     expect(await api(s.app, "?filter.v.option.Bad!=1")).toMatchObject({ status: 400 });
-    const old = setup();
-    old.sb.appliedMigrations = old.sb.appliedMigrations.filter((m) => m !== LIST_OPTIONS_MIGRATION);
-    expect(await api(old.app, "?filter.v.option.color=red")).toMatchObject({ status: 409, body: { error: "migration_required" } });
   });
 });
 

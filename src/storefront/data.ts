@@ -3,13 +3,11 @@
  * ショップ行と商品一覧は CacheAdapter で短時間キャッシュする（在庫は常に最新を読む）。
  */
 import { publicShipping } from "../commerce/shipping";
-import { searchQueryForDb, searchTooShort } from "./search-words";
-import { ATTR_FILTER_MIGRATION, LIST_EXCLUDE_MIGRATION, LIST_FILTERS_MIGRATION, LIST_OPTIONS_MIGRATION, LIST_SALE_MIGRATION } from "./list-filter";
+import { searchQueryForDb } from "./search-words";
 import type { CareView } from "../care-labels/care";
 import type { CacheAdapter } from "../adapters/types";
 import type { DbClient } from "../db/client";
 import type { CategoryRow, InventoryRow, ProductImageRow, ProductRow, ShopRow, SkuRow } from "../db/types";
-import { BASELINE_MIGRATION, appliedMigrations } from "../db/migration-state";
 import type { PublicDialog } from "../modules/dialogs/dialogs";
 import { descendantIds } from "../products/categories";
 import { ISO_TIMESTAMP, UUID_RE, decodeCursor, encodeCursor } from "../util/cursor";
@@ -19,9 +17,7 @@ import { PUBLIC_PAGE_COLUMNS, type PageNavItem, type PageRow } from "../pages";
 import type { IncludePart } from "../content/include";
 import { fieldSortQuery, type FieldSort } from "../blog/fields";
 import { ARTICLE_LIST_COLUMNS, ARTICLES_OFFSET_MAX, articleOrderParam, type ArticleOrder, type ArticleRow, type BlogNavItem, type BlogRow } from "../blog";
-import { cartableOf, comingSoon, purchaseBlockOf, type PurchaseBlock } from "../products/sale";
-/** 発売前は買えない（0148）。src/products/fields.ts の SALE_DATES_MIGRATION と同じ（循環を避けて文字で持つ） */
-const SALE_DATES_MIGRATION = "0148_product_sale_dates";
+import { cartableOf, purchaseBlockOf, type PurchaseBlock } from "../products/sale";
 
 
 export const STOREFRONT_CACHE_TTL = 30;
@@ -161,8 +157,6 @@ export interface ProductSummary {
   compareAt?: number | null;
   /** カードに出す独自項目の値（0121。定義で card を付けた公開の項目だけ。当てる前の DB では無い） */
   attributes?: Record<string, unknown>;
-  /** 発売日で買えなくする判定が効いているか（0148 が当たっていれば true）。カードの coming_soon はこれが true のときだけ */
-  saleDates?: boolean;
 }
 
 export interface SkuWithStock extends SkuRow {
@@ -217,15 +211,12 @@ export interface MemberReader {
 /** ゲストが会員の条件で弾かれないか（会員の条件の付いた商品は買えない。0098 の前の行は列が無いので買える） */
 const guestAudienceOk = (p: ProductRow) => !p.audience_id;
 /** 買えるか・買えない理由（会員の条件と発売日。src/products/sale.ts） */
-const saleOf = (shop: PublicShop, p: ProductRow, audienceOk: boolean, saleDates: boolean) => {
-  const block = purchaseBlockOf(p, audienceOk, { saleDates });
+const saleOf = (shop: PublicShop, p: ProductRow, audienceOk: boolean) => {
+  const block = purchaseBlockOf(p, audienceOk);
   // お店で試着（同梱モジュール store_tryon）が ON か。キャッシュ済みのショップ行で判定する（DB に問い合わせない）
   const tryonOn = ((shop.settings?.["modules"] ?? {}) as Record<string, unknown>)["store_tryon"] === true;
   return { purchasable: block === null, cartable: cartableOf(block, tryonOn), ...(block ? { purchase_block: block } : {}) };
 };
-
-/** 会員のカートの画像を会員の読み取りの経路で読む（product_member_images） */
-export const MEMBER_CART_IMAGES_MIGRATION = "0185_member_cart_images";
 
 export class StorefrontData {
   constructor(
@@ -249,25 +240,6 @@ export class StorefrontData {
   /** ゲストが見せない商品の URL で来たとき「会員の方だけ」と出してよいか（存在も隠す商品・無い商品は false） */
   async productGate(shop: PublicShop, slug: string): Promise<boolean> {
     return (await this.db.rpc<string | null>("product_public_gate", { p_shop_id: shop.id, p_slug: slug })) === "members";
-  }
-
-  /** 適用済みの版の一覧（このインスタンスでは 1 回だけ引く。並列の判定が同時にキャッシュを外して二重に問い合わせないように） */
-  private applied?: Promise<ReadonlySet<string>>;
-
-  /**
-   * 発売前は買えない判定（0148）を効かせるか。発売日が未来の商品が無ければ問い合わせずに false（判定に関わらないので、
-   * 主要ページの DB の往復を増やさない）。あれば 0148 が当たっているか
-   */
-  async saleDatesFor(products: readonly { released_at?: string | null }[]): Promise<boolean> {
-    if (!products.some((p) => comingSoon(p))) return false;
-    return this.migratedTo(SALE_DATES_MIGRATION);
-  }
-
-  /** その版のマイグレーションが当たっていれば true（isolate ごとに 60 秒覚える。docs/upgrade.md「適用するまでのあいだ」） */
-  async migratedTo(version: string): Promise<boolean> {
-    if (version <= BASELINE_MIGRATION) return true;
-    this.applied ??= appliedMigrations({ db: this.db, cache: this.cache });
-    return (await this.applied).has(version);
   }
 
   async listShops(): Promise<PublicShop[]> {
@@ -338,26 +310,14 @@ export class StorefrontData {
     // 検索の語があるときの offset は 1,000 まで（深い位置まで読ませて DB を重くさせない。先は cursor で）
     if (offset > (query.q?.trim() ? PRODUCT_SEARCH_OFFSET_MAX : PRODUCT_OFFSET_MAX)) return null;
     const cat = query.category ? categories.find((c) => c.slug === query.category) : undefined;
-    // タグ 2 つ以上・価格は 0150 から。当たる前は最初のタグだけで絞る（filtersIgnored。お店の画面は絞らないまま描き、公開 API は 409）
     const tags = [...new Set([...(query.tag ? [query.tag] : []), ...(query.tags ?? [])])];
     const wantsOptions = Boolean(query.options && Object.keys(query.options).length > 0);
     const wantsAttrs = Boolean(query.attrs && Object.keys(query.attrs).length > 0);
     const wants = tags.length > 1 || query.priceMin !== undefined || query.priceMax !== undefined || wantsOptions || wantsAttrs;
-    // 選択肢は 0153 から（0150 の上に足した引数）。0153 があれば 0150 もある
-    const optionsOk = wantsOptions && (await this.migratedTo(LIST_OPTIONS_MIGRATION));
-    const filters = wants && (optionsOk || (await this.migratedTo(LIST_FILTERS_MIGRATION)));
-    // セール中は 0184 から（当たる前は絞らずに描き、公開 API は 409）。0184 の引数は 0153 の上に足した
-    const saleOk = Boolean(query.sale) && (await this.migratedTo(LIST_SALE_MIGRATION));
-    // 独自項目は 0187 から（0184 の上に足した引数。0187 があれば 0184 もある）
-    const attrsOk = wantsAttrs && (await this.migratedTo(ATTR_FILTER_MIGRATION));
-    // 0184 の前は、セール中で絞ったことにして短い検索の語を DB に渡さない（DB は q_too_short で断る）。絞らない一覧の空のページで返す
-    if (query.sale && !saleOk && searchTooShort(query.q) && !(query.tags?.length || query.tag || query.category || query.brand)) {
-      return { items: [], total: 0, totalCapped: false, limit, offset, nextOffset: null, nextCursor: null, saleIgnored: true };
-    }
-    // その会員の条件の商品だけの一覧（0190）: 会員の読み取りの経路だけ（DB が会員がその条件に合うかを確かめる）。ゲスト・0190 の前は空
-    const excludeReady = this.reader !== null && (query.audience !== undefined || opts.listing === true) && (await this.migratedTo(LIST_EXCLUDE_MIGRATION));
+    // その会員の条件の商品だけの一覧（0190）: 会員の読み取りの経路だけ（DB が会員がその条件に合うかを確かめる）。ゲストは空
+    const excludeReady = this.reader !== null && (query.audience !== undefined || opts.listing === true);
     if (query.audience !== undefined && !excludeReady) {
-      return { items: [], total: 0, totalCapped: false, limit, offset, nextOffset: null, nextCursor: null, ...(this.reader !== null ? { audienceIgnored: true } : {}) };
+      return { items: [], total: 0, totalCapped: false, limit, offset, nextOffset: null, nextCursor: null };
     }
     const memberArgs = excludeReady ? (query.audience !== undefined ? { p_audience: query.audience } : { p_list: true }) : {};
     const args = {
@@ -366,11 +326,11 @@ export class StorefrontData {
       p_limit: limit,
       p_after: cursor ? { k: cursor.k, id: cursor.id } : null,
       p_offset: offset,
-      p_tag: filters ? null : (tags[0] ?? null),
-      ...(filters ? { p_tags: tags, p_price_min: query.priceMin ?? null, p_price_max: query.priceMax ?? null } : {}),
-      ...(optionsOk ? { p_options: query.options } : {}),
-      ...(saleOk ? { p_sale: true } : {}),
-      ...(attrsOk ? { p_attrs: query.attrs } : {}),
+      p_tag: wants ? null : (tags[0] ?? null),
+      ...(wants ? { p_tags: tags, p_price_min: query.priceMin ?? null, p_price_max: query.priceMax ?? null } : {}),
+      ...(wantsOptions ? { p_options: query.options } : {}),
+      ...(query.sale ? { p_sale: true } : {}),
+      ...(wantsAttrs ? { p_attrs: query.attrs } : {}),
       // 無いカテゴリーなら 0 件（全件を返さない）
       p_category_ids: query.category ? (cat ? [...descendantIds(categories, cat.id)] : []) : null,
       p_brand: query.brand ?? null,
@@ -382,16 +342,15 @@ export class StorefrontData {
     // キャッシュするのは、よく見られる最初のページだけ（検索の語・ページの位置・時刻を変えたリクエストでキャッシュを埋められないように）
     // 会員は会員限定の商品を含むのでキャッシュしない（会員の読み取りの経路は 0098 から）
     const reader = this.reader;
-    // 絞り込み（タグ 2 つ以上・価格）を求めた一覧はキャッシュしない（0150 の前は最初のタグだけの一覧と同じ引数になり、filtersIgnored の有無が混ざるため）
-    // セール中だけの一覧（メニューから開かれる）は、0184 が当たっていればキャッシュする（当たる前は絞らない一覧と同じ引数になるので外す）
-    const cacheable = !reader && !cursor && offset === 0 && !args.p_q && !args.p_updated_since && !wants && (!query.sale || saleOk);
+    // 絞り込み（タグ 2 つ以上・価格・選択肢・独自項目）を求めた一覧はキャッシュしない（組み合わせでキャッシュを埋められないように）。
+    // セール中だけの一覧（メニューから開かれる）はキャッシュする
+    const cacheable = !reader && !cursor && offset === 0 && !args.p_q && !args.p_updated_since && !wants;
     const key = `plist:${JSON.stringify(args)}`;
     const hit = cacheable ? await this.cache.get<ProductListPage>(key) : null;
     if (hit) return hit;
     type ListResult = { items: ListItem[]; next: { k: string | number; id: string } | null; total?: number; total_capped?: boolean };
     const r = reader ? ((await reader.list({ ...args, ...memberArgs })) as ListResult) : await this.db.rpc<ListResult>("product_public_list", args);
-    const saleDates = await this.saleDatesFor(r.items);
-    const items = r.items.map((x) => ({ ...summaryOf(x), ...(saleDates ? { saleDates } : {}) }));
+    const items = r.items.map(summaryOf);
     const out: ProductListPage = {
       items,
       total: r.total ?? null,
@@ -400,10 +359,6 @@ export class StorefrontData {
       offset,
       nextOffset: !cursor && r.next && offset + limit <= PRODUCT_OFFSET_MAX ? offset + limit : null,
       nextCursor: r.next ? encodeCursor({ s: sort, k: r.next.k, id: r.next.id }) : null,
-      ...(wants && !filters ? { filtersIgnored: true } : {}),
-      ...(wantsOptions && !optionsOk ? { optionsIgnored: true } : {}),
-      ...(query.sale && !saleOk ? { saleIgnored: true } : {}),
-      ...(wantsAttrs && !attrsOk ? { attrsIgnored: true } : {}),
     };
     if (cacheable) await this.cache.set(key, out, this.ttl);
     return out;
@@ -422,8 +377,7 @@ export class StorefrontData {
     if (hit) return hit;
     const r = (reader ? await reader.pick(list) : await this.db.rpc<unknown>("product_public_pick", { p_shop_id: shop.id, p_slugs: list })) as { items?: ListItem[] } | null;
     const rows = Array.isArray(r?.items) ? r.items : [];
-    const saleDates = await this.saleDatesFor(rows);
-    const out = rows.map((x) => ({ ...summaryOf(x), ...(saleDates ? { saleDates } : {}) }));
+    const out = rows.map(summaryOf);
     if (!reader) await this.cache.set(key, out, this.ttl);
     return out;
   }
@@ -473,14 +427,14 @@ export class StorefrontData {
 
   /**
    * カートの行の商品の画像（item.image）。公開中の商品のもの（RLS）を商品の組ごとに短時間覚える。
-   * 会員だけに見せる商品（hidden、0098 の hide）は匿名では 0 行なので、会員なら 0185 から会員の読み取りの経路でその商品の分だけ足す
+   * 会員だけに見せる商品（hidden、0098 の hide）は匿名では 0 行なので、会員なら会員の読み取りの経路でその商品の分だけ足す
    * （会員の結果は覚えない・ゲストの結果と混ぜない。カートに会員だけに見せる商品が無ければ DB の往復は今までどおり）
    */
   async cartImages(shop: PublicShop, productIds: readonly string[], hidden: readonly string[] = []): Promise<ProductImageRow[]> {
     const ids = [...new Set(productIds)].sort();
     if (ids.length === 0) return [];
     const hiddenIds = [...new Set(hidden)].filter((x) => ids.includes(x)).sort();
-    const memberPart = hiddenIds.length > 0 && this.reader && (await this.migratedTo(MEMBER_CART_IMAGES_MIGRATION)) ? this.reader : null;
+    const memberPart = hiddenIds.length > 0 && this.reader ? this.reader : null;
     const [open, member] = await Promise.all([
       this.cartImagesOpen(shop, ids),
       memberPart ? memberPart.images(hiddenIds).then((r) => (Array.isArray(r) ? (r as ProductImageRow[]) : [])) : Promise.resolve([] as ProductImageRow[]),
@@ -780,48 +734,12 @@ export class StorefrontData {
     if (this.reader) {
       const r = (await this.reader.get(slug)) as { product?: ProductRow; images?: ProductImageRow[]; skus?: SkuWithStock[]; purchasable?: boolean } | null;
       if (!r || !r.product) return null;
-      return { product: r.product, images: r.images ?? [], skus: r.skus ?? [], ...saleOf(shop, r.product, r.purchasable !== false, await this.saleDatesFor([r.product])) };
+      return { product: r.product, images: r.images ?? [], skus: r.skus ?? [], ...saleOf(shop, r.product, r.purchasable !== false) };
     }
-    // 0164 から: 商品・画像・SKU と在庫・ゲストに見せる会員価格を 1 回で（product_public_page。会員の経路と同じ形）
-    if (await this.migratedTo(PRODUCT_PAGE_MIGRATION)) {
-      const r = await this.db.rpc<{ product?: ProductRow; images?: ProductImageRow[]; skus?: SkuWithStock[] } | null>("product_public_page", { p_shop_id: shop.id, p_slug: slug });
-      if (!r || typeof r !== "object" || !r.product) return null;
-      return { product: r.product, images: r.images ?? [], skus: r.skus ?? [], ...saleOf(shop, r.product, guestAudienceOk(r.product), await this.saleDatesFor([r.product])) };
-    }
-    // 0164 の前: product_public_get（0055。attributes は公開の項目だけ）→ 画像・SKU → 在庫・会員価格
-    const product = await this.db.rpc<ProductRow | null>("product_public_get", { p_shop_id: shop.id, p_slug: slug });
-    if (!product || typeof product !== "object") return null;
-    // 在庫はこの商品の SKU の分だけ引く（ショップ全体を読むと 1,000 行の上限で外れた SKU が在庫 0 に見える）。
-    // 在庫とゲストに見せる会員価格は SKU がそろった時点で並べて、発売前の判定（版の確認）は商品行だけで決まるので最初から並べて引く
-    const [images, [skus, inventory, member], saleDates] = await Promise.all([
-      this.db.from<ProductImageRow>("product_images").select("*", { eq: { product_id: product.id }, order: "sort_order.asc" }),
-      this.db
-        .from<SkuRow>("skus")
-        .select("*", { eq: { product_id: product.id }, order: "created_at.asc" })
-        .then(async (skus) => {
-          const ids = skus.map((s) => s.id);
-          const [inventory, member] = await Promise.all([this.inventoryOf(shop, ids), this.memberPricesFor(shop, ids)]);
-          return [skus, inventory, member] as const;
-        }),
-      this.saleDatesFor([product]),
-    ]);
-    const stock = new Map(inventory.map((i) => [i.sku_id, i.available]));
-    return {
-      product,
-      images,
-      skus: skus.map((s) => ({ ...s, available: stock.get(s.id) ?? 0, ...(member.has(s.id) ? { member_price_jpy: member.get(s.id)! } : {}) })),
-      ...saleOf(shop, product, guestAudienceOk(product), saleDates),
-    };
-  }
-
-  /** ゲストに見せる会員価格（0099。同梱モジュール audiences が ON のショップだけ。キャッシュ済みのショップ行で判定） */
-  private async memberPricesFor(shop: PublicShop, skuIds: readonly string[]): Promise<Map<string, number>> {
-    const out = new Map<string, number>();
-    const mods = (shop.settings?.["modules"] ?? {}) as Record<string, unknown>;
-    if (skuIds.length === 0 || mods["audiences"] !== true) return out;
-    const rows = await this.db.rpc<{ sku_id: string; member_price_jpy: number }[] | null>("product_public_member_prices", { p_shop_id: shop.id, p_sku_ids: [...new Set(skuIds)].slice(0, 200) });
-    for (const r of Array.isArray(rows) ? rows : []) if (typeof r.member_price_jpy === "number") out.set(r.sku_id, r.member_price_jpy);
-    return out;
+    // 商品・画像・SKU と在庫・ゲストに見せる会員価格を 1 回で（product_public_page、0164。会員の経路と同じ形）
+    const r = await this.db.rpc<{ product?: ProductRow; images?: ProductImageRow[]; skus?: SkuWithStock[] } | null>("product_public_page", { p_shop_id: shop.id, p_slug: slug });
+    if (!r || typeof r !== "object" || !r.product) return null;
+    return { product: r.product, images: r.images ?? [], skus: r.skus ?? [], ...saleOf(shop, r.product, guestAudienceOk(r.product)) };
   }
 
   /**
@@ -863,26 +781,19 @@ export class StorefrontData {
     if (this.reader) {
       const rows = (await this.reader.skus(ids)) as { sku: SkuWithStock; product: ProductRow; purchasable: boolean }[] | null;
       const list = Array.isArray(rows) ? rows : [];
-      const saleDates = await this.saleDatesFor(list.map((r) => r.product));
-      for (const r of list) if (wanted.has(r.sku.id)) out.set(r.sku.id, { sku: r.sku, product: r.product, ...saleOf(shop, r.product, r.purchasable !== false, saleDates) });
+      for (const r of list) if (wanted.has(r.sku.id)) out.set(r.sku.id, { sku: r.sku, product: r.product, ...saleOf(shop, r.product, r.purchasable !== false) });
       return out;
     }
-    const [skus, released, storeOnly] = await Promise.all([
-      this.db.from<SkuRow>("skus").select("*", { eq: { shop_id: shop.id }, in: { id: ids } }),
-      // 発売日（0146）・店頭のみ（0149）は当たっていれば読む（発売前は買えない判定は 0148 から。saleDatesFor）
-      this.migratedTo("0146_product_released_at"),
-      this.migratedTo("0149_product_store_only"),
-    ]);
+    const skus = await this.db.from<SkuRow>("skus").select("*", { eq: { shop_id: shop.id }, in: { id: ids } });
     const [inventory, products] = await Promise.all([
       this.inventoryOf(shop, skus.map((s) => s.id)),
-      skus.length === 0 ? [] : this.db.from<ProductRow>("products").select(`${PUBLIC_PRODUCT_COLUMNS},audience_id,audience_mode${released ? ",released_at" : ""}${storeOnly ? ",store_only" : ""}`, { eq: { shop_id: shop.id, published: true }, in: { id: [...new Set(skus.map((s) => s.product_id))] } }),
+      skus.length === 0 ? [] : this.db.from<ProductRow>("products").select(`${PUBLIC_PRODUCT_COLUMNS},audience_id,audience_mode,released_at,store_only`, { eq: { shop_id: shop.id, published: true }, in: { id: [...new Set(skus.map((s) => s.product_id))] } }),
     ]);
     const stock = new Map(inventory.map((i) => [i.sku_id, i.available]));
     const byProduct = new Map(products.map((p) => [p.id, p]));
-    const saleDates = await this.saleDatesFor(products);
     for (const s of skus) {
       const product = byProduct.get(s.product_id);
-      if (wanted.has(s.id) && product) out.set(s.id, { sku: { ...s, available: stock.get(s.id) ?? 0 }, product, ...saleOf(shop, product, guestAudienceOk(product), saleDates) });
+      if (wanted.has(s.id) && product) out.set(s.id, { sku: { ...s, available: stock.get(s.id) ?? 0 }, product, ...saleOf(shop, product, guestAudienceOk(product)) });
     }
     return out;
   }
@@ -950,36 +861,24 @@ export interface ProductListPage {
   nextOffset: number | null;
   /** 次のページの cursor。最後のページなら null */
   nextCursor: string | null;
-  /** 0150 が当たる前で、タグ 2 つ以上・価格の絞り込みを使えなかった（最初のタグだけで絞った） */
-  filtersIgnored?: boolean;
-  /** 0153 が当たる前で、選択肢の絞り込みを使えなかった */
-  optionsIgnored?: boolean;
-  /** セール中を求めたが 0184 の前で絞らなかった */
-  saleIgnored?: boolean;
-  /** 独自項目を求めたが 0187 の前で絞らなかった */
-  attrsIgnored?: boolean;
-  /** その会員の条件の商品だけの一覧を、0190 の前なので出せなかった（会員の読み取りのときだけ。公開 API は 409） */
-  audienceIgnored?: boolean;
 }
 
 export interface ProductFacets {
   tags: { tag: string; count: number }[];
   /** カテゴリーの id → 公開中の商品の数（子孫を含む） */
   categories: Record<string, number>;
-  /** 公開の一覧に出る商品のいちばん高い一覧の価格（価格の欄の上限）。0150 から。無い（undefined）なら 0150 の前 */
+  /** 公開の一覧に出る商品のいちばん高い一覧の価格（価格の欄の上限）。0150 */
   price_max?: number | null;
-  /** 選択肢の鍵 × 値ごとの在庫のある公開の商品の数（0153 から。無ければ 0153 の前） */
+  /** 選択肢の鍵 × 値ごとの在庫のある公開の商品の数（0153） */
   options?: { key: string; value: string; count: number }[];
-  /** ブランドごとの公開の商品の数（多い順に 100 まで。0162 から。無ければ 0162 の前） */
+  /** ブランドごとの公開の商品の数（多い順に 100 まで。0162） */
   brands?: { brand: string; count: number }[];
-  /** セール中の公開の商品の数（0184 から。無ければ 0184 の前） */
+  /** セール中の公開の商品の数（0184） */
   sale?: number;
   /** 絞り込みに使う独自項目の鍵 × 値ごとの公開の商品の数（0187 から。鍵ごとに多い順に 50 まで） */
   attrs?: { key: string; value: string; count: number }[];
 }
 
-/** ゲストの商品ページを 1 回で読む関数（product_public_page） */
-export const PRODUCT_PAGE_MIGRATION = "0164_product_public_page";
 
 /** 本文の「商品を並べる」で選べる商品の数（1 ページの全部のブロックの合計。0112 の product_public_pick と同じ） */
 export const PRODUCT_PICK_MAX = 100;

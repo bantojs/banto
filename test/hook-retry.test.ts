@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { FakeSupabase } from "./fake-supabase";
 import { Browser, appWith } from "./helpers";
 import { bundledPluginUrl } from "../src/plugins";
-import { HOOK_RETRY_MIGRATION } from "../src/routes/admin/hooks";
 
 /** 失敗した配信を連携の画面から送り直す（0186）。DB の判定は test/db/hook-retry.test.ts */
 
@@ -45,7 +44,7 @@ describe("失敗した配信を送り直す（0186）", () => {
     expect(done).toContain("1 件の配信を送り直します");
   });
 
-  it("すべて送り直す。止めた連携・選ばずに送った・0186 の前は送り直さない", async () => {
+  it("すべて送り直す。止めた連携・選ばずに送ったときは送り直さない", async () => {
     const s = setup();
     const b = await Browser.loggedIn(s.app, "owner@example.com", "password-123");
     const all = await b.post(`/admin/shops/${s.shop.id}/hooks/ep-crm/retry`, { all: "1" });
@@ -54,11 +53,6 @@ describe("失敗した配信を送り直す（0186）", () => {
     expect((await b.post(`/admin/shops/${s.shop.id}/hooks/ep-crm/retry`, {})).headers.get("location")).toContain("flash=retry_none");
     expect((await b.post(`/admin/shops/${s.shop.id}/hooks/ep-off/retry`, { all: "1" })).headers.get("location")).toContain("flash=retry_disabled");
     expect(row(s.sb, s.off)).toMatchObject({ status: "failed" });
-    const old = setup(new FakeSupabase().appliedMigrations.filter((m) => m !== HOOK_RETRY_MIGRATION));
-    const ob = await Browser.loggedIn(old.app, "owner@example.com", "password-123");
-    expect(await (await ob.get(`/admin/shops/${old.shop.id}/hooks/ep-crm`)).text()).not.toContain("送り直す</button>");
-    await ob.post(`/admin/shops/${old.shop.id}/hooks/ep-crm/retry`, { all: "1" });
-    expect(row(old.sb, old.f1)).toMatchObject({ status: "failed" });
   });
 
   it("メールへ配り直し済みの LINE だけの知らせは送り直さない（件数で知らせる）", async () => {
