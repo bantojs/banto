@@ -6,6 +6,7 @@
  *   ::: products slugs=tee,coat,knit layout=grid        （選んだ商品を書いた順に。0112、絞り込み・並べ方・数は持たない）
  *   ::: products sale=1 category=tops limit=8           （セール中の商品だけ。0184、カテゴリー・タグ・並べ方と組み合わせる）
  *   ::: products audience=<条件の id> limit=12          （その会員の条件の商品だけ。0190、合うログイン中の会員にだけ並ぶ。カテゴリー・タグ・並べ方と組み合わせる）
+ *   ::: products list=1 limit=24 sort=new               （ふつうの一覧として読む。「ふつうの一覧に混ぜない」会員の条件の商品を除いて数える。2026-12-18）
  *   ::: button [詳しく見る](/products/coat)
  *
  * - 商品を並べる: **選ぶのは Banto**（公開中の商品だけ、一覧と同じ product_public_list・キャッシュ）、**描くのはテーマ**

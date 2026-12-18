@@ -5,6 +5,7 @@ import { issueTokens } from "../src/members/auth";
 import { productBlocksOf, productsLine } from "../src/pages/blocks";
 import { markdownToHtml } from "../src/pages/markdown";
 import { pageEditorClient } from "../src/content/editor-client";
+import { PAGE_BLOCKS_SCRIPT } from "../src/content/blocks-script";
 
 /** 0190: 会員限定の商品をふつうの一覧に混ぜない会員の条件と、その条件の商品だけの一覧（docs/audiences.md「会員限定の商品」） */
 
@@ -151,6 +152,20 @@ describe("本文の「商品を並べる」をふつうの一覧として読む�
     await memberLogin(gold, mail, "/my-shop", "gold@example.com");
     expect(slugsIn(await (await gold.get("/my-shop/pages/plain")).text())).toEqual(["apponly", "early"]);
     expect(slugsIn(await (await gold.get("/my-shop/pages/listed")).text())).toEqual(["early", "tee"]);
+  });
+
+  it("カテゴリー・タグと組み合わせても、除いた後で数える", async () => {
+    const { app, mail, sb, shop } = setup({ exclude: [APP], pages: true });
+    sb.addPage(shop.id, { handle: "knit", title: "k", body: "::: products category=knitwear list=1 limit=3 sort=name" });
+    const gold = new Browser(app, BASE);
+    await memberLogin(gold, mail, "/my-shop", "gold@example.com");
+    expect(slugsIn(await (await gold.get("/my-shop/pages/knit")).text())).toEqual(["early", "tee", "vip"]);
+  });
+
+  it("編集の画面のスクリプト: 欄が無い（会員の条件が OFF）ときは書いてある list=1 を保ち、説明は保存した後の印から作る", () => {
+    expect(PAGE_BLOCKS_SCRIPT).toContain('list:f.elements.list?!!f.elements.list.checked:undefined');
+    expect(PAGE_BLOCKS_SCRIPT).toContain('var lst=d.list!==undefined?d.list:box.getAttribute("data-list")==="1"');
+    expect(PAGE_BLOCKS_SCRIPT).toContain("productsText(dataOf(box))");
   });
 
   it("ゲストには変わらない（もともと見せない商品は出ない）", async () => {
