@@ -1034,11 +1034,12 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     if(d.tag) parts.push("#"+d.tag);
     if(d.sale) parts.push(T("products-sale"));
     if(d.audience) parts.push(T("products-audience"));
+    if(d.list&&!d.audience) parts.push(T("products-list"));
     parts.push(d.limit+" "+T("products-items"),opt("layout",d.layout),opt("sort",d.sort));
     return T("products")+" \u2014 "+parts.join("\u30fb");
   }
   function slugsOf(v){ var seen={}; return String(v||"").split(",").map(function(x){ return x.trim().toLowerCase(); }).filter(function(x){ if(!/^[a-z0-9][a-z0-9-]{0,62}$/.test(x)||seen[x]) return false; seen[x]=1; return true; }).slice(0,24).join(","); }
-  function dataOf(box){ return {from:box.getAttribute("data-from")||"",related:box.getAttribute("data-related")==="1",slugs:slugsOf(box.getAttribute("data-slugs")),category:box.getAttribute("data-category")||"",tag:box.getAttribute("data-tag")||"",sale:box.getAttribute("data-sale")==="1",audience:box.getAttribute("data-audience")||"",limit:parseInt(box.getAttribute("data-limit")||"8",10)||8,layout:box.getAttribute("data-layout")==="scroll"?"scroll":"grid",sort:SORTS[box.getAttribute("data-sort")]?box.getAttribute("data-sort"):"new",style:box.getAttribute("data-style")||""}; }
+  function dataOf(box){ return {from:box.getAttribute("data-from")||"",related:box.getAttribute("data-related")==="1",slugs:slugsOf(box.getAttribute("data-slugs")),category:box.getAttribute("data-category")||"",tag:box.getAttribute("data-tag")||"",sale:box.getAttribute("data-sale")==="1",audience:box.getAttribute("data-audience")||"",list:box.getAttribute("data-list")==="1",limit:parseInt(box.getAttribute("data-limit")||"8",10)||8,layout:box.getAttribute("data-layout")==="scroll"?"scroll":"grid",sort:SORTS[box.getAttribute("data-sort")]?box.getAttribute("data-sort"):"new",style:box.getAttribute("data-style")||""}; }
   function fetchPreview(d){
     // 似た商品・記事の項目の商品は、どのページかで決まるので見本は出さない
     if(!PREVIEW||!window.fetch||d.related||d.from) return Promise.resolve(null);
@@ -1073,15 +1074,20 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     // その会員の条件（0190）は設定の画面に欄が無いので、文字の形で書いたものを保つ（似た商品・選んだ商品・記事の項目にしたら外す）
     var aud=d.audience!==undefined?d.audience:(box.getAttribute("data-audience")||"");
     if(aud&&!d.related&&!d.slugs&&!d.from) box.setAttribute("data-audience",aud); else box.removeAttribute("data-audience");
+    // ふつうの一覧として読む（混ぜない条件の商品を除く）。似た商品・選んだ商品・記事の項目・その会員の条件の商品だけでは使わない
+    // 欄が無い（会員の条件が OFF）ときは、書いてあるものを保つ（その会員の条件と同じ扱い）
+    var lst=d.list!==undefined?d.list:box.getAttribute("data-list")==="1";
+    if(lst&&!d.related&&!d.slugs&&!d.from&&!box.getAttribute("data-audience")) box.setAttribute("data-list","1"); else box.removeAttribute("data-list");
     box.setAttribute("data-category",d.category); box.setAttribute("data-tag",d.tag); box.setAttribute("data-limit",String(d.limit)); box.setAttribute("data-layout",d.layout); box.setAttribute("data-sort",d.sort);
-    box.textContent=""; var head=el("div",""); head.textContent=productsText(d); box.appendChild(head);
+    // 説明は保存した後の印から作る（ダイアログに欄の無い audience・list も正しく出す）
+    box.textContent=""; var head=el("div",""); head.textContent=productsText(dataOf(box)); box.appendChild(head);
     if(sel===box) box.classList.add("is-sel");
     fetchPreview(d).then(function(j){ if(box.getAttribute("data-tag")===d.tag&&box.getAttribute("data-category")===d.category&&(box.getAttribute("data-sale")==="1")===!!(d.sale&&!d.related&&!d.slugs&&!d.from)&&(box.getAttribute("data-slugs")||"")===(d.slugs||"")) drawPreview(box,j,true); });
   }
   // 開いたときに、置いてある商品のブロックにも見本を出す
   Array.prototype.forEach.call(ed.querySelectorAll("[data-banto-block=products]"),function(b){ setBox(b,dataOf(b)); });
   var pv=document.getElementById("bp-preview"), pvTimer=0;
-  function dlgData(){ var f=dlg.querySelector("form"); var n=parseInt(f.elements.limit.value,10); var cat=/^[a-z0-9][a-z0-9-]{0,62}$/.test(f.elements.category.value)?f.elements.category.value:""; return {from:f.elements.from&&/^[a-z][a-z0-9_]{0,39}$/.test(String(f.elements.from.value||"").trim())?String(f.elements.from.value).trim():"",related:!!(f.elements.related&&f.elements.related.checked),slugs:slugsOf(f.elements.slugs?f.elements.slugs.value:""),category:cat,tag:String(f.elements.tag.value||"").replace(/["\n\r]/g,"").trim().slice(0,50),sale:!!(f.elements.sale&&f.elements.sale.checked),limit:(n>=1&&n<=24)?n:8,layout:f.elements.layout.value==="scroll"?"scroll":"grid",sort:SORTS[f.elements.sort.value]?f.elements.sort.value:"new",style:styleVal(f.elements.style)}; }
+  function dlgData(){ var f=dlg.querySelector("form"); var n=parseInt(f.elements.limit.value,10); var cat=/^[a-z0-9][a-z0-9-]{0,62}$/.test(f.elements.category.value)?f.elements.category.value:""; return {from:f.elements.from&&/^[a-z][a-z0-9_]{0,39}$/.test(String(f.elements.from.value||"").trim())?String(f.elements.from.value).trim():"",related:!!(f.elements.related&&f.elements.related.checked),slugs:slugsOf(f.elements.slugs?f.elements.slugs.value:""),category:cat,tag:String(f.elements.tag.value||"").replace(/["\n\r]/g,"").trim().slice(0,50),sale:!!(f.elements.sale&&f.elements.sale.checked),list:f.elements.list?!!f.elements.list.checked:undefined,limit:(n>=1&&n<=24)?n:8,layout:f.elements.layout.value==="scroll"?"scroll":"grid",sort:SORTS[f.elements.sort.value]?f.elements.sort.value:"new",style:styleVal(f.elements.style)}; }
   function dlgPreview(){ if(!pv) return; pv.textContent=T("pv-loading"); clearTimeout(pvTimer); pvTimer=setTimeout(function(){ var d=dlgData(); fetchPreview(d).then(function(j){ pv.textContent=""; drawPreview(pv,j,false); }); },250); }
   if(dlg){ dlg.querySelector("form").addEventListener("change",dlgPreview); dlg.querySelector("form").addEventListener("input",dlgPreview); }
   function openProducts(box,blk){
@@ -1096,6 +1102,7 @@ export const PAGE_BLOCKS_SCRIPT = String.raw`
     if(f.elements.slugs) f.elements.slugs.value=g("slugs","");
     if(f.elements.related) f.elements.related.checked=g("related","")==="1";
     if(f.elements.sale) f.elements.sale.checked=g("sale","")==="1";
+    if(f.elements.list) f.elements.list.checked=g("list","")==="1";
     if(f.elements.from) f.elements.from.value=g("from","");
     f.elements.category.value=g("category",""); tag.value=tv; f.elements.limit.value=g("limit","8"); f.elements.layout.value=g("layout","grid"); f.elements.sort.value=g("sort","new");
     dlg.returnValue=""; dlgPreview();

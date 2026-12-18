@@ -106,6 +106,7 @@ export function productsLabel(b: ProductBlock): string {
     ...(b.tag ? [tf("pages.products_label_tag", { v: b.tag })] : []),
     ...(b.sale ? [t("pages.products_label_sale")] : []),
     ...(b.audience ? [t("pages.products_label_audience")] : []),
+    ...(b.list && !b.audience ? [t("pages.products_label_list")] : []),
     tf("pages.products_label_limit", { n: b.limit }),
     t(`pages.layout_${b.layout}` as MessageKey),
     t(`pages.sort_${b.sort}` as MessageKey),
@@ -678,6 +679,7 @@ export function ContentForm(props: { kind: EditorKind; shop: ShopRow; action: st
     "data-t-products-slugs": t("pages.products_label_slugs"),
     "data-t-products-related": t("pages.products_label_related"),
     "data-t-products-sale": t("pages.products_label_sale"),
+    "data-t-products-list": t("pages.products_label_list"),
     "data-t-products-audience": t("pages.products_label_audience"),
     "data-t-pv-audience": t("pages.products_preview_audience"),
     "data-t-ph": t("pages.block_placeholder"),
@@ -1080,6 +1082,15 @@ export function ContentForm(props: { kind: EditorKind; shop: ShopRow; action: st
           <label>
             <input type="checkbox" name="sale" value="1" /> {t("pages.products_sale")}
           </label>
+          {/* ふつうの一覧として読む（0190 の「ふつうの一覧に混ぜない条件」の商品を除く）。会員の条件（audiences）が ON のショップだけ */}
+          {props.extras?.gateAudiences ? (
+            <>
+              <label>
+                <input type="checkbox" name="list" value="1" /> {t("pages.products_list")}
+              </label>
+              <p class="muted">{t("pages.products_list_help")}</p>
+            </>
+          ) : null}
           <label for="bp-limit">{tf("pages.products_limit", { max: PRODUCT_BLOCK_LIMIT_MAX })}</label>
           <input id="bp-limit" name="limit" type="number" min={1} max={PRODUCT_BLOCK_LIMIT_MAX} value={String(PRODUCT_BLOCK_LIMIT_DEFAULT)} style="width:6rem" />
           <label for="bp-layout">{t("pages.products_layout")}</label>
