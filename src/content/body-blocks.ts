@@ -141,7 +141,7 @@ export async function bodyBlocks(d: BodyBlocksDeps, body: string, categories: Ca
         if (block.from) return { block, items: [] as ProductItems };
         if (block.related) return { block, items: await relatedProducts(d, block, categories) };
         try {
-          const r = await d.sf.productPage(d.shop, { ...(block.category ? { category: block.category } : {}), ...(block.tag ? { tag: block.tag } : {}), ...(block.sale ? { sale: true } : {}), ...(block.audience ? { audience: block.audience } : {}), sort: block.sort, limit: block.limit }, categories);
+          const r = await d.sf.productPage(d.shop, { ...(block.category ? { category: block.category } : {}), ...(block.tag ? { tag: block.tag } : {}), ...(block.sale ? { sale: true } : {}), ...(block.audience ? { audience: block.audience } : {}), sort: block.sort, limit: block.limit }, categories, block.list ? { listing: true } : {});
           return { block, items: r?.items ?? [] };
         } catch (e) {
           console.error("[banto] page products:", e);
