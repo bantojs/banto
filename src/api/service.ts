@@ -975,8 +975,8 @@ export class ApiService {
   private async mediaPut(shop: string, bytes: Uint8Array, kind: { contentType: string; ext: string }): Promise<Record<string, unknown>> {
     const key = `pages/${shop}/${randomKey()}.${kind.ext}`;
     const url = imageUrl(this.mediaBase(), key);
-    await this.storage.put(key, wholeBuffer(bytes), kind.contentType);
     try {
+      await this.storage.put(key, wholeBuffer(bytes), kind.contentType);
       return await this.call<Record<string, unknown>>("api_page_media_add", { p_storage_key: key, p_url: url });
     } catch (e) {
       await this.storage.delete(key).catch(() => undefined);

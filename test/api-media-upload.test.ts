@@ -71,6 +71,34 @@ describe("POST /api/v1/media/upload", () => {
     expect(sb.tables.page_media).toHaveLength(0);
   });
 
+  it("記録に失敗したら置いたファイルを消す（画像・動画の表紙とも）。multipart の 5MB 超（413）も置かない", async () => {
+    const { app, issue, storage, sb, shop } = setup();
+    const tok = await issue(["content:write"]);
+    // 置き場に書いている途中でモジュールを OFF にすると、記録（api_page_media_add）が断る
+    const put = storage.put.bind(storage);
+    storage.put = async (key, body, type) => {
+      (shop.settings as { modules: Record<string, boolean> }).modules = {};
+      return put(key, body, type);
+    };
+    expect((await post(app, tok, tinyPng(10, 10), { "content-type": "image/png" })).status).toBe(409);
+    expect(storage.objects.size).toBe(0);
+    (shop.settings as { modules: Record<string, boolean> }).modules = { pages: true };
+    const ascii = (t: string) => [...t].map((c) => c.charCodeAt(0));
+    const mp4 = new Uint8Array([0, 0, 0, 0x18, ...ascii("ftypisom"), 0, 0, 2, 0, ...ascii("isomiso2"), ...new Array(32).fill(0)]);
+    const m = await multipart({ video: mp4, poster: tinyPng(10, 10) });
+    const res = await app.request(`${BASE}/api/v1/media/videos`, { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-length": String(m.body.byteLength), "content-type": m.type }, body: m.body });
+    expect(res.status).toBe(409);
+    expect(storage.objects.size).toBe(0);
+    expect(sb.tables.page_media).toHaveLength(0);
+    storage.put = put;
+    (shop.settings as { modules: Record<string, boolean> }).modules = { pages: true };
+    const big = new Uint8Array(5 * 1024 * 1024 + 10);
+    big.set(tinyPng(10, 10));
+    const bm = await multipart({ image: big });
+    expect((await post(app, tok, bm.body, { "content-type": bm.type })).status).toBe(413);
+    expect(storage.objects.size).toBe(0);
+  });
+
   it("トークンを確かめる前に本文を読まない", async () => {
     const { app } = setup();
     let pulled = false;

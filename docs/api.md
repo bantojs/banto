@@ -183,20 +183,20 @@ multipart では、本画像（`image`）・サムネイル（`thumbnail`、横�
 画像を WebP にする外部プラグインのように、取り込んだ画像を外で作り直して戻すときに使います。差し替えると `product.updated` が届くので（0075）、受けて差し替える側は、もう直した画像を飛ばしてください。使う例は [bantojs/banto-plugin-webp](https://github.com/bantojs/banto-plugin-webp)（画像を WebP にしてサムネイルを作る外部プラグイン）。DB が 0077 より前なら 409 `migration_required` です。
 
 ```bash
-curl -X PUT -H "Authorization: Bearer banto_..." -F image=@main.webp -F thumbnail=@thumb.webp https://<ショップの URL>/api/v1/images/<画像の id>/file
+curl -X PUT -H "Authorization: Bearer banto_..." -F image=@main.webp -F thumbnail=@thumb.webp https://<Banto の URL>/api/v1/images/<画像の id>/file
 ```
 
 **画像の並び順**（`PUT /products/{id}/images/order`、0078）: `GET /products/{id}` の `images` に今の順と id が入っています。その id を **1 つ残らず** 並べたい順に送ります（1 枚目がメインの画像になり、一覧・商品フィード・OG に使われます）。
 一部だけ送る・知らない id や重なりがあると 400 `image_ids_mismatch` で、何も変わりません（ほかの人が同時に画像を足し引きしていたら、読み直して送り直してください）。SKU への結び付け（`options`）は変わりません。並べ替えると `product.updated` が届きます（0075）。DB が 0078 より前なら 409 `migration_required` です。
 
 ```bash
-curl -X PUT -H "Authorization: Bearer banto_..." -H "Content-Type: application/json" -d '{"image_ids":["<3 枚目の id>","<1 枚目の id>","<2 枚目の id>"]}' https://<ショップの URL>/api/v1/products/<id>/images/order
+curl -X PUT -H "Authorization: Bearer banto_..." -H "Content-Type: application/json" -d '{"image_ids":["<3 枚目の id>","<1 枚目の id>","<2 枚目の id>"]}' https://<Banto の URL>/api/v1/products/<id>/images/order
 ```
 
 ```bash
-curl -X POST -H "Authorization: Bearer banto_..." -H "Content-Type: image/webp" --data-binary @main.webp https://<ショップの URL>/api/v1/products/<id>/images/upload
-curl -X POST -H "Authorization: Bearer banto_..." -F image=@main.webp -F thumbnail=@thumb.webp https://<ショップの URL>/api/v1/products/<id>/images/upload
-curl -X POST -H "Authorization: Bearer banto_..." -F image=@red.webp -F 'options={"color":"レッド"}' https://<ショップの URL>/api/v1/products/<id>/images/upload
+curl -X POST -H "Authorization: Bearer banto_..." -H "Content-Type: image/webp" --data-binary @main.webp https://<Banto の URL>/api/v1/products/<id>/images/upload
+curl -X POST -H "Authorization: Bearer banto_..." -F image=@main.webp -F thumbnail=@thumb.webp https://<Banto の URL>/api/v1/products/<id>/images/upload
+curl -X POST -H "Authorization: Bearer banto_..." -F image=@red.webp -F 'options={"color":"レッド"}' https://<Banto の URL>/api/v1/products/<id>/images/upload
 ```
 
 クーポン（`/coupons`）はモジュール「クーポン」が ON のショップだけ使えます（OFF なら 409、`module_disabled`）。値引きの判定は今までどおりコア（docs/coupons.md）で、API は条件を登録するだけです。
