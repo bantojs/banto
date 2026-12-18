@@ -302,6 +302,14 @@ export function openapiDocument(origin: string, version: string): Record<string,
       "/media": {
         post: { summary: "画像を URL から取り込んでページ・記事のメディアライブラリに足す（content:write、モジュール pages か blog、0119）。商品の画像と同じ決まり（http(s)・社内のアドレス不可・5MB・画像だけ）。返る url をアイキャッチ（image_url）や本文に使う", security: bearer, requestBody: { required: true, content: { "application/json": { schema: obj({ url: str }, ["url"]) } } }, responses: { 201: resp("created", obj({ id: str, url: str })), ...errors } },
       },
+      "/media/upload": {
+        post: {
+          summary: "画像のファイルをページ・記事のメディアライブラリに足す（content:write、モジュール pages か blog、0197）。URL からの取り込み（POST /media）と同じ置き場・同じ記録。種類は中身の先頭で決める（JPEG・PNG・WebP・GIF・AVIF。SVG は不可）・5MB まで・変換しない。本文が画像そのもの（Content-Type: image/* か application/octet-stream）か、multipart/form-data の image。Content-Length が必要。返る url をアイキャッチ（image_url）や本文に使う",
+          security: bearer,
+          requestBody: { required: true, content: { "image/*": { schema: { type: "string", format: "binary" } }, "multipart/form-data": { schema: obj({ image: { type: "string", format: "binary" } }, ["image"]) } } },
+          responses: { 201: resp("created", obj({ id: str, url: str })), ...errors, 411: resp("Content-Length がない"), 413: resp("5MB を超える"), 415: resp("image/* か multipart/form-data で送る"), 503: resp("not_configured") },
+        },
+      },
       "/media/videos": {
         post: {
           summary: "ページ・記事の本文の動画（mp4）を置く（content:write、モジュール pages か blog、0197）。管理画面と同じ決まり: mp4 だけ（中身で確かめる。mov・HEIF・AVIF は不可）・20MB まで・変換しない。本文が mp4 そのもの（Content-Type: video/mp4）か、multipart/form-data の video と poster（表紙の画像、任意・5MB まで・SVG 不可。メディアライブラリにも足す）。Content-Length が必要。返る url を本文の ::: video src=… に、poster_url を poster=… に使う。動画はメディアライブラリには載らない",

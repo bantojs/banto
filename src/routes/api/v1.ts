@@ -379,18 +379,36 @@ v1.delete("/pages/:id", async (c) => api(c).pageTrash(c.req.param("id")).then((r
 v1.get("/blogs", async (c) => api(c).blogsList().then((r) => c.json(r)).catch((e) => errorJson(c, e)));
 v1.get("/page-layouts", async (c) => api(c).pageLayoutsGet().then((r) => c.json(r)).catch((e) => errorJson(c, e)));
 v1.patch("/page-layouts", async (c) => body(c).then((b) => api(c).pageLayoutsSet(b)).then((r) => c.json(r)).catch((e) => errorJson(c, e)));
+/**
+ * ページ・記事のメディアのファイルを受ける前の確かめ（0197）。本文を読む前に、トークン・スコープ（content:write）・モジュールを DB で確かめて
+ * ショップの id を返す（形だけ合うトークンで大きな本文を読ませない）
+ */
+async function mediaShop(c: Ctx, what: string): Promise<string> {
+  const cfg = c.get("adapters").config;
+  const url = cfg.get("SUPABASE_URL");
+  const anonKey = cfg.get("SUPABASE_ANON_KEY");
+  if (!url || !anonKey) throw new ApiError("upstream", "not_configured: SUPABASE_URL and SUPABASE_ANON_KEY are required", 503);
+  if (!(await migrated({ db: createDbClient({ url, anonKey, fetch: c.get("deps").fetch }), cache: c.get("adapters").cache }, "0197_api_page_video"))) {
+    throw new ApiError("migration_required", `migration_required: apply the database update 0197_api_page_video to upload ${what}`, 409);
+  }
+  return api(c).mediaAllow();
+}
+// ページ・記事の本文の画像（メディアライブラリ、0197、content:write）。本文が画像そのもの（Content-Type: image/* か application/octet-stream）か、
+// multipart/form-data の image。URL からの取り込み（POST /media）と同じ置き場・同じ記録
+v1.post("/media/upload", async (c) => {
+  try {
+    const shop = await mediaShop(c, "images");
+    const { image, thumbnail, options } = await readImageBody(c);
+    if ((thumbnail && thumbnail.length > 0) || options !== undefined) throw new ApiError("invalid", "only the image field is accepted (no thumbnail or options for the media library)", 400);
+    return c.json(await api(c).mediaImageStore(shop, image), 201);
+  } catch (e) {
+    return errorJson(c, e);
+  }
+});
 // ページ・記事の本文の動画（0197、content:write）。本文が mp4 そのもの（Content-Type: video/mp4）か、multipart/form-data の video と poster（表紙の画像、任意）
 v1.post("/media/videos", async (c) => {
   try {
-    const cfg = c.get("adapters").config;
-    const url = cfg.get("SUPABASE_URL");
-    const anonKey = cfg.get("SUPABASE_ANON_KEY");
-    if (!url || !anonKey) throw new ApiError("upstream", "not_configured: SUPABASE_URL and SUPABASE_ANON_KEY are required", 503);
-    if (!(await migrated({ db: createDbClient({ url, anonKey, fetch: c.get("deps").fetch }), cache: c.get("adapters").cache }, "0197_api_page_video"))) {
-      throw new ApiError("migration_required", "migration_required: apply the database update 0197_api_page_video to upload videos", 409);
-    }
-    // 本文を読む前に、トークン・スコープ・モジュールを DB で確かめる（形だけ合うトークンで 20MB を読ませない）
-    const shop = await api(c).mediaVideoAllow();
+    const shop = await mediaShop(c, "videos");
     const length = Number(c.req.header("content-length") ?? NaN);
     if (!Number.isFinite(length)) throw new ApiError("invalid", "Content-Length is required", 411);
     const type = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
