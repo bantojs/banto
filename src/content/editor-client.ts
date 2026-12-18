@@ -155,7 +155,10 @@ export function pageEditorClient() {
     if (!related && attr(n, "data-sale") === "1") parts.push("sale=1");
     // その会員の条件の商品だけ（0190）
     const audience = related ? "" : attr(n, "data-audience");
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(audience)) parts.push(`audience=${audience}`);
+    const hasAudience = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(audience);
+    if (hasAudience) parts.push(`audience=${audience}`);
+    // ふつうの一覧として読む（混ぜない条件の商品を除く。0190 の p_list）
+    if (!related && !hasAudience && attr(n, "data-list") === "1") parts.push("list=1");
     const limit = Number(attr(n, "data-limit"));
     parts.push(`limit=${Number.isInteger(limit) && limit >= 1 && limit <= 24 ? limit : 8}`);
     parts.push(`layout=${attr(n, "data-layout") === "scroll" ? "scroll" : "grid"}`);

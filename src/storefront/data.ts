@@ -299,7 +299,7 @@ export class StorefrontData {
    */
   /**
    * opts.listing: ふつうの一覧（すべての商品・検索・カテゴリー・タグ・絞り込み、ヘッドレスの一覧）として読む。会員の読み取りで、ショップが
-   * 「ふつうの一覧に混ぜない」に選んだ会員の条件の商品を足さない（0190）。本文の「商品を並べる」などは渡さない（今までどおり足す）
+   * 「ふつうの一覧に混ぜない」に選んだ会員の条件の商品を足さない（0190）。本文の「商品を並べる」は list=1 のブロックだけ渡す（付けないブロック・似た商品などは今までどおり足す）
    */
   async productPage(shop: PublicShop, query: ProductQuery, categories: CategoryRow[], opts: { cursor?: string; count?: boolean; listing?: boolean } = {}): Promise<ProductListPage | null> {
     const sort = query.sort ?? "new";
