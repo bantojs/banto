@@ -295,12 +295,13 @@ HubSpot などの CRM や自社の顧客マスタと Banto の会員を結ぶた
   - ページは URL の名前か id、ブログは URL の名前か id、カテゴリーはスラッグか id で書けます。返すときは名前（ページ・ブログ）とスラッグ（カテゴリー）です。
   - 送った鍵だけ変わり、`null` か `""` で外します。表は中の鍵ごとに混ぜます（`{ "articles": { "staff": "staff-layout" } }` はほかのブログの割り当てを変えません）。知らない鍵・このショップに無い指す先は 400 `invalid_page_layouts` です。
 - 画像の取り込み（`POST /api/v1/media`、`{ "url": "https://…" }`、0119）: URL の画像を取り込んで、ページ・記事のメディアライブラリ（管理画面の編集の画面の「画像」）に足します。`content:write`、モジュール pages か blog が要ります。取り込みの決まりは商品の画像と同じです（http(s)・社内のアドレス不可・5MB・画像だけ、§7b）。返る `url` をアイキャッチ（`image_url`）や本文の画像に使います。サムネイルは作りません。
+- 画像のファイルを置く（`POST /api/v1/media/upload`、0197、メンテナの決定 2026-12-18）: URL を用意しなくても、画像のファイルをそのままメディアライブラリに足せます。置き場・記録・返る値（`id`・`url`）は URL からの取り込みと同じで、`content:write`、モジュール pages か blog が要ります。本文が画像そのもの（`Content-Type: image/*` か `application/octet-stream`）か、`multipart/form-data` の `image` で送り、`Content-Length` が要ります。種類は中身の先頭で決めます（JPEG・PNG・WebP・GIF・AVIF。SVG は不可）・1 枚 5MB まで・Banto では縮めません（管理画面の編集の画面はブラウザで縮めてから送ります。大きな写真は送る前に縮めてください）。サムネイル・`options`（商品の画像の SKU）は受けません（400）。トークン・スコープ・モジュールは本文を読む前に確かめます（動画と同じ関数）。MCP には出しません。
 - 本文の動画（`POST /api/v1/media/videos`、0197、メンテナの決定 2026-12-17）: 管理画面の編集の画面と同じ決まりで、本文の `::: video` に使う mp4 を置きます。`content:write`、モジュール pages か blog が要ります。mp4 だけ（中身の先頭で確かめる。mov・HEIF・AVIF は不可）・1 本 20MB まで・Banto では変換しません（スマートフォンで再生できる H.264 で書き出してください）。本文が mp4 そのもの（`Content-Type: video/mp4`）か、`multipart/form-data` の `video` と表紙の画像 `poster`（任意・5MB まで・SVG 不可）で送り、`Content-Length` が要ります。返る `url` を `::: video src="…"` に、`poster_url` を `poster="…"` に使います。動画はメディアライブラリには載りません（表紙の画像は載ります）。URL からの取り込みはありません（Worker が外から大きなファイルを取りに行かないため）。MCP には出しません（ファイルの中身を扱う口は REST だけ）。
 - アイキャッチ（`image_url`）は、このショップの画像の置き場のものだけです（管理画面と同じ規則）。ほかのホストの `/media/…` はホストを外して保存し、外の画像は 400 `invalid_image_url` です。本文の中の外の画像は、描くときに捨てます。
 - **消すのはゴミ箱へ移すだけ**（30 日で消える。戻すのは管理画面）。ブログそのものを作る・消すのも管理画面だけです。
 - 値の誤りは `invalid_<項目>`（`invalid_handle`・`invalid_title`・`invalid_content_body` など）、`handle` の重なりは 409 `handle_taken` です。リビジョンは今までどおり保存のたびに残ります。
 - MCP: `pages_list`・`page_get`・`blogs_list`・`articles_list`・`article_get`（content:read）、`page_save`・`page_trash`・`article_save`・`article_trash`（content:write、`destructiveHint`）。
-- REST: `/api/v1/pages`・`/api/v1/pages/<id か handle>`・`/api/v1/page-layouts`・`/api/v1/media`・`/api/v1/media/videos`・`/api/v1/blogs`・`/api/v1/blogs/<ブログ>/articles`・`/api/v1/blogs/<ブログ>/articles/<id か handle>`。
+- REST: `/api/v1/pages`・`/api/v1/pages/<id か handle>`・`/api/v1/page-layouts`・`/api/v1/media`・`/api/v1/media/upload`・`/api/v1/media/videos`・`/api/v1/blogs`・`/api/v1/blogs/<ブログ>/articles`・`/api/v1/blogs/<ブログ>/articles/<id か handle>`。
 - 公開中のページ・記事を連携サイトで出すだけなら、トークンの要らないヘッドレスの公開 API（docs/headless.md「ページ・ブログ」）を使います。
 
 ## 10. 外部プラグインの拡張データ（0084）

@@ -255,6 +255,9 @@ export const TRYON_API_STATUSES = ["sent", "ready", "purchased", "not_purchased"
 export type TryonApiStatus = (typeof TRYON_API_STATUSES)[number];
 export const isTryonApiStatus = (v: unknown): v is TryonApiStatus => typeof v === "string" && (TRYON_API_STATUSES as readonly string[]).includes(v);
 
+/** 写しを作らずに置き場へ渡す（大きなファイルを何度も持たない）。読んだ本文の全体ならそのまま、一部なら切り出す */
+const wholeBuffer = (u: Uint8Array): ArrayBuffer => (u.byteOffset === 0 && u.byteLength === u.buffer.byteLength && u.buffer instanceof ArrayBuffer ? u.buffer : u.slice().buffer);
+
 export class ApiService {
   private constructor(
     private readonly db: PrivilegedDb,
@@ -952,11 +955,33 @@ export class ApiService {
     }
   }
   /**
-   * ページ・記事の本文の動画（0197。content:write、モジュール pages か blog）。本文を読む前に呼び、トークン・スコープ・モジュールを DB で確かめて
-   * ショップの id を受け取る（だれでも送れる大きな本文を、確かめる前に読まないため）
+   * ページ・記事のメディア（本文の動画と画像のファイル、0197。content:write、モジュール pages か blog）。本文を読む前に呼び、
+   * トークン・スコープ・モジュールを DB で確かめてショップの id を受け取る（だれでも送れる大きな本文を、確かめる前に読まないため）
    */
-  async mediaVideoAllow(): Promise<string> {
+  async mediaAllow(): Promise<string> {
     return this.call<string>("api_page_video_allow", {});
+  }
+  /**
+   * 確かめた後に、画像のファイルをメディアライブラリに置く（URL からの取り込み mediaImport と同じ置き場・同じ記録）。
+   * 種類は中身の先頭のバイトで決め（SVG は受けない）、1 枚 MAX_IMAGE_BYTES まで、変換しない
+   */
+  async mediaImageStore(shop: string, image: Uint8Array): Promise<Record<string, unknown>> {
+    const kind = image.length > 0 ? sniffImage(image.subarray(0, 256)) : null;
+    if (!kind) throw new ApiError("invalid", "image must be a JPEG, PNG, WebP, GIF or AVIF file (SVG is not accepted)", 400);
+    if (image.length > MAX_IMAGE_BYTES) throw new ApiError("invalid", "image is larger than 5MB", 413);
+    return this.mediaPut(shop, image, kind);
+  }
+  /** 置き場 pages/<ショップ>/ に書いてメディアライブラリに記録する。記録できなければ置いたファイルを消す */
+  private async mediaPut(shop: string, bytes: Uint8Array, kind: { contentType: string; ext: string }): Promise<Record<string, unknown>> {
+    const key = `pages/${shop}/${randomKey()}.${kind.ext}`;
+    const url = imageUrl(this.mediaBase(), key);
+    await this.storage.put(key, wholeBuffer(bytes), kind.contentType);
+    try {
+      return await this.call<Record<string, unknown>>("api_page_media_add", { p_storage_key: key, p_url: url });
+    } catch (e) {
+      await this.storage.delete(key).catch(() => undefined);
+      throw e;
+    }
   }
   /**
    * 確かめた後に動画を置く。管理画面の編集の画面と同じ決まり: mp4 だけ（先頭のバイトで確かめる）・1 本 MAX_VIDEO_BYTES まで・変換しない・
@@ -967,22 +992,17 @@ export class ApiService {
     if (video.length > MAX_VIDEO_BYTES) throw new ApiError("invalid", "video is larger than 20MB", 413);
     const pk = poster ? sniffImage(poster) : null;
     if (poster && (!pk || poster.length > MAX_IMAGE_BYTES)) throw new ApiError("invalid", "poster must be a JPEG, PNG, WebP, GIF or AVIF image up to 5MB", 400);
-    const base = this.mediaBase();
     const key = `pages/${shop}/${randomKey()}.mp4`;
-    // 写しを作らない（20MB を何度も持たない）。読んだ本文の全体ならそのまま渡す
-    const whole = (u: Uint8Array): ArrayBuffer => (u.byteOffset === 0 && u.byteLength === u.buffer.byteLength && u.buffer instanceof ArrayBuffer ? u.buffer : u.slice().buffer);
-    await this.storage.put(key, whole(video), "video/mp4");
-    if (!poster || !pk) return { url: imageUrl(base, key), poster_url: null };
-    const pkey = `pages/${shop}/${randomKey()}.${pk.ext}`;
+    const url = imageUrl(this.mediaBase(), key);
+    await this.storage.put(key, wholeBuffer(video), "video/mp4");
+    if (!poster || !pk) return { url, poster_url: null };
     try {
-      await this.storage.put(pkey, whole(poster), pk.contentType);
-      await this.call("api_page_media_add", { p_storage_key: pkey, p_url: imageUrl(base, pkey) });
+      const rec = await this.mediaPut(shop, poster, pk);
+      return { url, poster_url: String(rec["url"]) };
     } catch (e) {
-      await this.storage.delete(pkey).catch(() => undefined);
       await this.storage.delete(key).catch(() => undefined);
       throw e;
     }
-    return { url: imageUrl(base, key), poster_url: imageUrl(base, pkey) };
   }
   /** ブログの設定を変える（0118。題・説明・メニュー・並び順・フィード・記事の項目の定義。送らなかった鍵は今のまま） */
   async blogUpdate(blog: string, values: Record<string, unknown>) {
