@@ -353,7 +353,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "order_get",
-    description: "注文を 1 件取得する。発送していれば tracking に運送会社とお問い合わせ番号（0172）。明細に options（カラー・サイズなど）と image（その SKU の 1 枚目の画像の URL、0174）。スコープ orders:read。" + DATA_NOTE,
+    description: "注文を 1 件取得する。発送していれば tracking に運送会社とお問い合わせ番号（0172）。明細に options（カラー・サイズなど）と image（その SKU の 1 枚目の画像の URL、0174）、商品のブランド brand（0198、無ければ null）。スコープ orders:read。" + DATA_NOTE,
     inputSchema: obj({ order_id: s("string") }, ["order_id"]),
     readOnly: true,
     run: (api, a) => api.orderGet(str(a, "order_id", true)!),
@@ -392,7 +392,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "tryon_request_get",
-    description: "お店で試着の申し込みを受付番号で 1 件取得する。明細に options（カラー・サイズなど）と image（その SKU の 1 枚目の画像の URL、0175）。スコープ orders:read。" + DATA_NOTE,
+    description: "お店で試着の申し込みを受付番号で 1 件取得する。明細に options（カラー・サイズなど）と image（その SKU の 1 枚目の画像の URL、0175）、商品の product_id とブランド brand（0198、無ければ null）。スコープ orders:read。" + DATA_NOTE,
     inputSchema: obj({ number: s("integer", "受付番号") }, ["number"]),
     readOnly: true,
     run: (api, a) => {

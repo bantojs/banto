@@ -148,6 +148,15 @@ describe.skipIf(!dbAvailable)("AI 用 API の注文の明細の選択肢と画�
     // 空白だけのブランドは null
     await pool.query("update products set brand = '   ' where id = $1", [productId]);
     expect(brands(itemsOf(await get(tok, orderId)))[skuRed]).toBeNull();
+    // SKU に結ばれていない明細（取り込んだ履歴など）も null
+    const hist = (await pool.query<{ id: string }>(
+      "insert into orders (shop_id, number, status, total_jpy, shipping_jpy, customer_email, customer_name, payment_provider, payment_ref) values ($1, 1002, 'paid', 1000, 0, 'b@example.com', '佐藤', 'stripe', 'pi_b') returning id",
+      [f.shopId],
+    )).rows[0]!.id;
+    await pool.query("insert into order_items (shop_id, order_id, sku_id, qty, unit_price_jpy, item_name) values ($1, $2, null, 1, 1000, '昔の商品')", [f.shopId, hist]);
+    const hitem = itemsOf(await get(tok, hist))[0]!;
+    expect(hitem["brand"]).toBeNull();
+    expect(hitem["product_id"]).toBeNull();
   });
 
   it("商品を非公開にしても、画像を消しても崩れない", async () => {
