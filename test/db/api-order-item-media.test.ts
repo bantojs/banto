@@ -6,6 +6,7 @@ import { asService, asUser, closePool, createShopFixture, dbAvailable, getPool, 
  * 0174_api_order_item_media: AI 用 API の注文の明細に SKU の選択肢（軸の順・ショップの表示名）と画像の候補。
  * 候補は 1 件の注文の応答だけ（一覧には付けない）。1 枚目を選んで URL にするのは Worker（test/order-item-media.test.ts）
  * 0175_api_tryon_item_media: お店で試着の明細にも同じ作りで足す
+ * 0198_api_item_brand: 注文・お店で試着の明細に商品のブランド、お店で試着の明細に商品の ID
  */
 describe.skipIf(!dbAvailable)("AI 用 API の注文の明細の選択肢と画像（0174）", () => {
   let f: Fixture;
@@ -124,6 +125,38 @@ describe.skipIf(!dbAvailable)("AI 用 API の注文の明細の選択肢と画�
       const r = await pool.query<{ ok: boolean }>("select has_function_privilege($1, 'api_tryon_json(tryon_requests, boolean, boolean, boolean, boolean)', 'execute') as ok", [role]);
       expect(r.rows[0]!.ok).toBe(false);
     }
+  });
+
+  it("0198: 注文・お店で試着の明細に商品のブランド（一覧にも、orders:read のまま、未登録・空白だけは null）、お店で試着には product_id も", async () => {
+    const pool = getPool();
+    await pool.query("update products set brand = 'BRAND-X' where id = $1", [productId]);
+    const tok = await issue(["orders:read"]);
+    const brands = (items: Record<string, unknown>[]) => Object.fromEntries(items.map((i) => [i["sku_id"], i["brand"]]));
+    // 注文: 1 件と一覧
+    expect(brands(itemsOf(await get(tok, orderId)))).toEqual({ [skuRed]: "BRAND-X", [f.skuId]: null });
+    expect(brands(itemsOf((await list(tok)).items.find((x) => x["id"] === orderId)!))).toEqual({ [skuRed]: "BRAND-X", [f.skuId]: null });
+    // お店で試着: 1 件と一覧（申し込みは上のテストの 7 番）
+    const one = await asService(async (c) => (await c.query<{ r: Record<string, unknown> }>("select api_tryon_request_get($1, 7) as r", [tok])).rows[0]!.r);
+    expect(brands(itemsOf(one))).toEqual({ [skuRed]: "BRAND-X", [f.skuId]: null });
+    expect(itemsOf(one).find((i) => i["sku_id"] === skuRed)!["product_id"]).toBe(productId);
+    const lst = await asService(async (c) => (await c.query<{ r: { items: Record<string, unknown>[] } }>("select api_tryon_requests_list($1) as r", [tok])).rows[0]!.r);
+    const litems = itemsOf(lst.items.find((x) => x["number"] === 7)!);
+    expect(brands(litems)).toEqual({ [skuRed]: "BRAND-X", [f.skuId]: null });
+    expect(litems.find((i) => i["sku_id"] === skuRed)!["product_id"]).toBe(productId);
+    // 今までの項目はそのまま
+    for (const k of ["sku_id", "sku_code", "product_name", "sku_name", "qty", "unit_price_jpy", "options"]) expect(litems[0]).toHaveProperty(k);
+    // 空白だけのブランドは null
+    await pool.query("update products set brand = '   ' where id = $1", [productId]);
+    expect(brands(itemsOf(await get(tok, orderId)))[skuRed]).toBeNull();
+    // SKU に結ばれていない明細（取り込んだ履歴など）も null
+    const hist = (await pool.query<{ id: string }>(
+      "insert into orders (shop_id, number, status, total_jpy, shipping_jpy, customer_email, customer_name, payment_provider, payment_ref) values ($1, 1002, 'paid', 1000, 0, 'b@example.com', '佐藤', 'stripe', 'pi_b') returning id",
+      [f.shopId],
+    )).rows[0]!.id;
+    await pool.query("insert into order_items (shop_id, order_id, sku_id, qty, unit_price_jpy, item_name) values ($1, $2, null, 1, 1000, '昔の商品')", [f.shopId, hist]);
+    const hitem = itemsOf(await get(tok, hist))[0]!;
+    expect(hitem["brand"]).toBeNull();
+    expect(hitem["product_id"]).toBeNull();
   });
 
   it("商品を非公開にしても、画像を消しても崩れない", async () => {
